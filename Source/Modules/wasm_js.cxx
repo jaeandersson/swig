@@ -1112,7 +1112,9 @@ protected:
       raw_call = NewStringf("__chk(M._%s(%s))", swig_name, call_args);
     }
     SwigType *eff_rt = effective_js_return_type(rt, p);
-    String *marshalled = js_marshal_return(eff_rt ? eff_rt : rt, Char(raw_call));
+    String *marshalled = (!eff_rt && count_argouts(p) > 0)
+      ? js_marshal_outputs(rt, p, Char(raw_call))
+      : js_marshal_return(eff_rt ? eff_rt : rt, Char(raw_call));
 
     /* Count parms that need post-call cleanup. */
     int n_free = 0;
@@ -1276,6 +1278,45 @@ protected:
       }
     }
     Delete(fake);
+    return r;
+  }
+
+  /* Convert one packed output handle `__h` of type t to its JS value.
+     Every slot holds an EM_VAL (cpp_call_body boxes primitive returns),
+     so the result must release `__h` exactly once: a jsout that already
+     releases it (class proxies, vectors, dicts) is used as is, any other
+     (identity, bool's `!!`) is applied to the released value. */
+  String *js_marshal_output_slot(SwigType *t) {
+    String *r = js_marshal_return(t, "__h");
+    if (!Strstr(r, "__from_handle(__h)") && !Strstr(r, "__swig_release_handle(__h)")) {
+      Delete(r);
+      r = js_marshal_return(t, "__from_handle(__h)");
+    }
+    return r;
+  }
+
+  /* JS-side marshalling of a wrapper with several outputs: the natural
+     return (if not void) followed by every argout, packed C-side into a
+     malloc'd EM_VAL array (cpp_call_body).  Yields a JS array, matching
+     the tuple the .d.ts declares. */
+  String *js_marshal_outputs(SwigType *rt, ParmList *p, const char *expr) {
+    String *fs = NewString("");
+    String *ts = rt ? SwigType_str(rt, 0) : 0;
+    if (ts && Cmp(ts, "void") != 0) {
+      String *m = js_marshal_output_slot(rt);
+      Printf(fs, "__h => %s", m);
+      Delete(m);
+    }
+    if (ts) Delete(ts);
+    for (Parm *q = p; q; q = nextSibling(q)) {
+      String *tm = Getattr(q, "tmap:argout");
+      if (!tm || Len(tm) == 0) continue;
+      String *m = js_marshal_output_slot(Getattr(q, "type"));
+      Printf(fs, "%s__h => %s", Len(fs) > 0 ? ", " : "", m);
+      Delete(m);
+    }
+    String *r = NewStringf("__unpack_outputs(%s, [%s])", expr, fs);
+    Delete(fs);
     return r;
   }
 
@@ -2186,7 +2227,16 @@ protected:
     } else {
       int total = n_argouts + 1;
       Printf(out, "  void** _packed = (void**)malloc(%d * sizeof(void*));\n", total);
-      Printf(out, "  _packed[0] = (void*)_outv;\n");
+      /* Every slot is an EM_VAL, as js_marshal_outputs expects.  A
+         primitive return (bool -> int, casadi_int) is boxed: a 64-bit
+         integer would not even fit the 32-bit pointer slot. */
+      String *octype = cpp_return_type(rt);
+      if (Cmp(octype, "EM_VAL") == 0) {
+        Printf(out, "  _packed[0] = (void*)_outv;\n");
+      } else {
+        Printf(out, "  _packed[0] = (void*)emscripten::val(_outv).release_ownership();\n");
+      }
+      Delete(octype);
       Printf(out, "  for (int _i = 0; _i < %d; ++_i) _packed[1+_i] = _argouts[_i];\n", n_argouts);
       Printf(out, "  return (void*)_packed;\n");
     }
@@ -2735,6 +2785,15 @@ int WASM_JS::top(Node *n) {
     "    for (let i = 0; i < n; ++i) out[i] = vec.at(i);\n"
     "    if (vec.delete) vec.delete();\n"
     "    return out;\n"
+    "  }\n"
+    "  // Several outputs (natural return and/or argouts) come back as a\n"
+    "  // malloc'd array of EM_VAL handles: read them, free the array, then\n"
+    "  // convert each with its own marshaller.  HEAPF64 is the exported\n"
+    "  // view of the wasm memory, kept current across memory growth.\n"
+    "  function __unpack_outputs(p, fs) {\n"
+    "    const hs = Array.from(new Uint32Array(M.HEAPF64.buffer, p, fs.length));\n"
+    "    M._free(p);\n"
+    "    return fs.map((f, i) => f(hs[i]));\n"
     "  }\n\n");
 
   /* Non-throwing destructor path for the FinalizationRegistries.  A GC
@@ -4404,8 +4463,6 @@ int WASM_JS::memberfunctionHandler(Node *n) {
   Delete(self_mangled);
   register_export(Char(swig_name));
 
-  SwigType *eff_rt = effective_js_return_type(rt, p);
-
   /* Emit one entry per virtual arity from `first_default_idx` up to
      `max_arity` inclusive (matches staticmemberfunctionHandler).  This
      gives e.g. `opti.variable()` / `.variable(rows,cols)` /
@@ -4458,7 +4515,7 @@ int WASM_JS::memberfunctionHandler(Node *n) {
        prologue (`const aN = <C++-default>;` for N >= trunc).  Same
        pattern as staticmemberfunctionHandler. */
     String *defaults_prologue = build_defaults_prologue(p, trunc);
-    String *body_full = emit_js_body(p, eff_rt ? eff_rt : rt, swig_name, "__unwrap(this)");
+    String *body_full = emit_js_body(p, rt, swig_name, "__unwrap(this)");
     String *body_with_defaults = NewStringf("%s%s",
         Char(defaults_prologue), Char(body_full));
     Setattr(entry, "js_body", body_with_defaults);
