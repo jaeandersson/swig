@@ -397,7 +397,7 @@ protected:
                                 "first-overload-wins" bug for things like
                                 rootfinder(name, solver, SXDict|MXDict|Function, opts))
        5. anything else     -> NULL (caller treats as "always true") */
-  String *build_arg_check(Parm *q, int pi) {
+  String *build_arg_check(Parm *q, int pi, bool coerce = true) {
     SwigType *t = Getattr(q, "type");
     if (!t) return NULL;
     /* Generic hook: honor a JS typecheck typemap (jstypecheck) defined in
@@ -405,7 +405,7 @@ protected:
        JS values match a given C++ type (e.g. accept a bare number/array
        where casadi SX/MX/DM is expected).  $input -> args[pi]. */
     Swig_typemap_attach_parms("jstypecheck", q, 0);
-    String *jstc = Getattr(q, "tmap:jstypecheck");
+    String *jstc = coerce ? Getattr(q, "tmap:jstypecheck") : 0;
     if (jstc && Len(jstc) > 0) {
       String *expr = Copy(jstc);
       String *idx = NewStringf("args[%d]", pi);
@@ -1072,7 +1072,7 @@ protected:
       if (is_in_numinputs0(q)) continue;
       if (!first) Printf(call_args, ", ");
       first = false;
-      String *tm = Getattr(q, "wasmjs:selfcopy") ? 0 : Getattr(q, "tmap:jsarg");
+      String *tm = Getattr(q, "wasmjs:nocoerce") ? 0 : Getattr(q, "tmap:jsarg");
       String *aname = NewStringf("a%d", s);
       String *idxs  = NewStringf("%d", s);
       if (tm) {
@@ -1318,6 +1318,21 @@ protected:
     String *r = NewStringf("__unpack_outputs(%s, [%s])", expr, fs);
     Delete(fs);
     return r;
+  }
+
+  /* Arity guard of a function with a single overload, which has no
+     dispatcher to reject a wrong argument count: without it a missing
+     argument reaches the wasm call as undefined (a null reference for a
+     `T&` parameter).  `qname` names the function in the message. */
+  String *js_arity_guard(const String *jsargs, const String *qname) {
+    int n = 0;
+    if (jsargs && Len(jsargs) > 0) {
+      n = 1;
+      for (const char *c = Char(jsargs); *c; ++c) if (*c == ',') ++n;
+    }
+    return NewStringf("      if (arguments.length !== %d) throw new TypeError("
+                      "`%s: expected %d argument%s, got ${arguments.length}`);\n",
+                      n, qname, n, n == 1 ? "" : "s");
   }
 
   /* C-side return declaration type.  Resolution order:
@@ -1849,6 +1864,10 @@ protected:
 
   void stub_emit_function(Node *n, const String *indent, int kind) {
     if (!stubs || !f_stubs) return;
+    /* %feature("wasmjs:nostub"): the interface declares this name itself
+       (in %insert("stubs")), typically because a JS-side shim changes
+       the calling convention of the wrapped function. */
+    if (GetFlag(n, "feature:wasmjs:nostub")) return;
     List *dispatch = Swig_overload_rank(n, true);
     int nfunc = dispatch ? Len(dispatch) : 0;
     List *single = 0;
@@ -2992,8 +3011,10 @@ int WASM_JS::top(Node *n) {
       int nover = Len(overloads);
       if (nover == 1) {
         Hash *e = (Hash *)Getitem(overloads, 0);
-        Printf(f_js_module, "    %s(%s) {\n%s    },\n",
-          jsn, (String *)Getattr(e, "jsargs"), (String *)Getattr(e, "body"));
+        String *guard = js_arity_guard((String *)Getattr(e, "jsargs"), jsn);
+        Printf(f_js_module, "    %s(%s) {\n%s%s    },\n",
+          jsn, (String *)Getattr(e, "jsargs"), guard, (String *)Getattr(e, "body"));
+        Delete(guard);
       } else {
         /* Multi-overload free-function dispatcher.  Preferred path:
            use the per-entry `type_checks` (full per-arg discrim) +
@@ -3630,9 +3651,12 @@ int WASM_JS::classHandler(Node *n) {
             Hash *e = (Hash *)Getitem(lst, 0);
             String *ja = (String *)Getattr(e, "jsargs");
             String *bd = (String *)Getattr(e, "js_body");
+            String *qn = NewStringf("%s.%s", class_jsname, jsname);
+            String *guard = js_arity_guard(ja, qn);
             Printf(member_js,
-              "    %s(%s) {\n%s    }\n",
-              jsname, ja ? Char(ja) : "", bd ? Char(bd) : "");
+              "    %s(%s) {\n%s%s    }\n",
+              jsname, ja ? Char(ja) : "", guard, bd ? Char(bd) : "");
+            Delete(guard); Delete(qn);
           } else {
             /* Multi-overload: same type-discriminating dispatch as the
                static-method block below.  Without it, SerializerBase.pack
@@ -3743,9 +3767,12 @@ int WASM_JS::classHandler(Node *n) {
             Hash *e = (Hash *)Getitem(lst, 0);
             String *ja = (String *)Getattr(e, "jsargs");
             String *bd = (String *)Getattr(e, "js_body");
+            String *qn = NewStringf("%s.%s", class_jsname, jsname);
+            String *guard = js_arity_guard(ja, qn);
             Printf(static_js,
-              "    static %s(%s) {\n%s    }\n",
-              jsname, ja ? Char(ja) : "", bd ? Char(bd) : "");
+              "    static %s(%s) {\n%s%s    }\n",
+              jsname, ja ? Char(ja) : "", guard, bd ? Char(bd) : "");
+            Delete(guard); Delete(qn);
           } else {
             /* Multi-arity: switch on args.length, then type-discriminate
                within each arity when multiple overloads share it.
@@ -4019,15 +4046,17 @@ int WASM_JS::constructorHandler(Node *n) {
       for (Parm *q = p; q; q = nextSibling(q)) {
         if (is_in_numinputs0(q)) continue;
         if (pi >= trunc) break;
-        /* The copy constructor takes an instance only: a jstypecheck/
-           jsarg pair that coerces other values into the class would
-           call this very constructor again, and those values belong to
-           the other one-argument overloads. */
-        String *own = lookup_js_class(Getattr(q, "type"));
-        bool self_copy = trunc == 1 && max_js_arity == 1 && own && Equal(own, class_jsname);
-        if (self_copy) Setattr(q, "wasmjs:selfcopy", "1");
-        String *check = self_copy ? NewStringf("args[%d] instanceof %s", pi, class_jsname)
-                                  : build_arg_check(q, pi);
+        /* No JS-side coercion (jstypecheck / jsarg) in a one-argument
+           constructor: coercing a value into a class calls that class's
+           constructor, which may coerce back -- DM(const SX&) and
+           SX(const DM&) recursed forever on a plain array.  Such values
+           belong to the other one-argument overloads.  Coercing an
+           argument of a longer constructor ends in a one-argument one. */
+        bool coerce = trunc != 1;
+        Swig_typemap_attach_parms("jstypecheck", q, 0);
+        if (!coerce && Getattr(q, "tmap:jstypecheck")) Setattr(q, "wasmjs:nocoerce", "1");
+        else Delattr(q, "wasmjs:nocoerce");
+        String *check = build_arg_check(q, pi, coerce);
         if (check) {
           if (Len(type_checks) > 0) Printv(type_checks, " && ", NIL);
           Printv(type_checks, check, NIL);
