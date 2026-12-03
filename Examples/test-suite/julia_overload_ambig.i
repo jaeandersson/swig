@@ -33,7 +33,7 @@ int g(const C& a, const C& b, const Bag& c, int opts = 0)   { (void)a;(void)b;(v
 int g(const Bag& a, const Bag& b, const C& c, int opts = 0) { (void)a;(void)b;(void)c; return 20+opts; }
 
 /* h: two overloads merged into one method, with DIFFERENT parameter NAMES in
-   the wildcard slots (mirrors the casadi Function ctor).  Slot 1 is (A vs Bag)
+   the wildcard slots (a constructor overloaded on its container slots).  Slot 1 is (A vs Bag)
    -> Any; the second overload calls its first arg `name` (not `obj`).  The
    merged can-probe must use the merged positional names, not the per-overload
    stale names, or the generated Julia raises UndefVarError on the folded
