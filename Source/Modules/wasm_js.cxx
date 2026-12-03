@@ -1072,7 +1072,7 @@ protected:
       if (is_in_numinputs0(q)) continue;
       if (!first) Printf(call_args, ", ");
       first = false;
-      String *tm = Getattr(q, "tmap:jsarg");
+      String *tm = Getattr(q, "wasmjs:selfcopy") ? 0 : Getattr(q, "tmap:jsarg");
       String *aname = NewStringf("a%d", s);
       String *idxs  = NewStringf("%d", s);
       if (tm) {
@@ -3558,68 +3558,26 @@ int WASM_JS::classHandler(Node *n) {
       List *grp = (List *)ait.item;
       Printf(ctor_js, "        case %s: {\n", arity_key);
       /* Emit EVERY overload of this arity, each gated by its own
-         discriminator (class-type probes for class params, ANDed with
-         primitive typeof checks).  A single fully-unconditional overload
-         (no class and no primitive params, e.g. the 0-arg ctor) is the
-         bare fallback, emitted last.  This replaces the old "one fallback
-         per arity" scheme that silently dropped same-arity primitive
-         overloads (e.g. Slice(start,stop) lost to Slice(i,bool)). */
+         build_arg_check discriminator.  A single fully-unconditional
+         overload (e.g. the 0-arg ctor) is the bare fallback, emitted
+         last.  The body runs in an arrow function: it returns the new
+         object's pointer, and its `const a<i>` locals stay scoped. */
       Hash *bare = 0;
       for (int i = 0; i < Len(grp); ++i) {
         Hash *e = (Hash *)Getitem(grp, i);
-        String *idxs = (String *)Getattr(e, "dispatch_idxs");
-        String *clss = (String *)Getattr(e, "dispatch_clss");
-        String *prim = (String *)Getattr(e, "prim_checks");
-        String *sw  = (String *)Getattr(e, "swig_name");
-        String *call_args = (String *)Getattr(e, "call_args_js");
-        String *str_prologue = (String *)Getattr(e, "str_prologue");
-        String *str_free     = (String *)Getattr(e, "str_free");
-        String *cond = NewString("");
-        if (idxs && Len(idxs) > 0) {
-          List *idx_list = Split(idxs, ' ', -1);
-          List *cls_list = Split(clss, ' ', -1);
-          for (int k = 0; k < Len(idx_list); ++k) {
-            String *idx = (String *)Getitem(idx_list, k);
-            String *cls = (String *)Getitem(cls_list, k);
-            if (Len(cond) > 0) Printv(cond, " && ", NIL);
-            register_probe(cls);
-            Printf(cond, "M._swig_can_%s(__unwrap(args[%s]))", cls, idx);
-          }
-          Delete(idx_list); Delete(cls_list);
-        }
-        if (prim && Len(prim) > 0) {
-          if (Len(cond) > 0) Printv(cond, " && ", NIL);
-          Printv(cond, prim, NIL);
-        }
-        if (Len(cond) > 0) {
-          if (str_prologue && Len(str_prologue) > 0) {
-            Printf(ctor_js,
-              "          if (%s) {\n%s            __ptr = __chk(M._%s(%s));\n%s            break;\n          }\n",
-              Char(cond), str_prologue, sw, call_args ? Char(call_args) : "", str_free);
-          } else {
-            Printf(ctor_js,
-              "          if (%s) { __ptr = __chk(M._%s(%s)); break; }\n",
-              Char(cond), sw, call_args ? Char(call_args) : "");
-          }
+        String *checks = (String *)Getattr(e, "type_checks");
+        String *body = (String *)Getattr(e, "js_body");
+        if (checks) {
+          Printf(ctor_js,
+            "          if (%s) {\n            __ptr = (() => {\n%s            })();\n            break;\n          }\n",
+            checks, body);
         } else if (!bare) {
-          bare = e;   /* fully unconditional; emit once, after the guarded ones */
+          bare = e;
         }
-        Delete(cond);
       }
       if (bare) {
-        String *sw = (String *)Getattr(bare, "swig_name");
-        String *call_args = (String *)Getattr(bare, "call_args_js");
-        String *str_prologue = (String *)Getattr(bare, "str_prologue");
-        String *str_free     = (String *)Getattr(bare, "str_free");
-        if (str_prologue && Len(str_prologue) > 0) {
-          Printf(ctor_js,
-            "%s          __ptr = __chk(M._%s(%s));\n%s          break;\n",
-            str_prologue, sw, call_args ? Char(call_args) : "", str_free);
-        } else {
-          Printf(ctor_js,
-            "          __ptr = __chk(M._%s(%s)); break;\n",
-            sw, call_args ? Char(call_args) : "");
-        }
+        Printf(ctor_js, "          __ptr = (() => {\n%s          })();\n          break;\n",
+               (String *)Getattr(bare, "js_body"));
       } else {
         Printf(ctor_js,
           "          throw new TypeError(`%s: arg-type mismatch at length %s`);\n",
@@ -3999,7 +3957,6 @@ int WASM_JS::classHandler(Node *n) {
 int WASM_JS::constructorHandler(Node *n) {
   if (!class_cname) return Language::constructorHandler(n);
   ParmList *p = Getattr(n, "parms");
-  int arity = parm_arity(p);
 
   /* Don't skip the implicit copy-ctor.  Phase 3.4: the JS dispatcher
      needs a real MX(const MX&) wrapper so that `new M.MX(other_mx)`
@@ -4038,325 +3995,58 @@ int WASM_JS::constructorHandler(Node *n) {
       frees);
     register_export(Char(swig_name));
 
-    /* Track ALL class-typed parm positions for dispatch (not just the
-       first).  Each position contributes an OR-clause to the dispatcher
-       so empty-array args at one position fall back to a non-empty
-       array at another position.  E.g. for
-       `Function(string, vec<MX>, vec<MX>, Dict)`, passing
-       `(name, [], [r], null)` dispatches via args[2] when args[1] is
-       empty.  Stored as parallel space-separated lists of indices and
-       JS class names. */
-    Hash *entry = NewHash();
-    char arity_str[16]; snprintf(arity_str, sizeof(arity_str), "%d", arity);
-    Setattr(entry, "arity", NewString(arity_str));
-    Setattr(entry, "swig_name", Copy(swig_name));
-    int parm_idx = 0;
-    String *dispatch_idxs = NewString("");
-    String *dispatch_clss = NewString("");
-    /* Per-arg JS typeof-checks for PRIMITIVE parms.  Prevents the
-       arity-fallback overload from accepting non-numeric args (e.g.
-       `MX("hello")` silently routing to `MX(double)` -> NaN).  Empty
-       string when no primitive parms (or unknown types). */
-    String *prim_checks = NewString("");
-    for (Parm *q = p; q; q = nextSibling(q), ++parm_idx) {
-      if (is_in_numinputs0(q)) continue;
-      SwigType *t = Getattr(q, "type");
-      if (t) {
-        /* Canonical helper handles cv/ref/ptr stripping, typedef and
-           namestr forms, plus last-:: namespace fallback. */
-        String *hit = lookup_js_class(t);
-        if (hit && Len(hit) > 0) {
-          if (Len(dispatch_idxs) > 0) { Printv(dispatch_idxs, " ", NIL); Printv(dispatch_clss, " ", NIL); }
-          Printf(dispatch_idxs, "%d", parm_idx);
-          Printv(dispatch_clss, hit, NIL);
-        } else {
-          /* Primitive parm: emit a typeof check for the fallback case.
-             Strip cv/ref/ptr and resolve typedefs to identify the
-             underlying primitive. */
-          SwigType *ts = Copy(t);
-          SwigType *tres = SwigType_typedef_resolve_all(ts);
-          String *tstr = SwigType_str(tres ? tres : ts, 0);
-          const char *cs = Char(tstr);
-          const char *jscheck = 0;
-          if (strstr(cs, "double") || strstr(cs, "float")) {
-            jscheck = "(typeof args[%d] === 'number' || typeof args[%d] === 'bigint')";
-          } else if (strstr(cs, "int") || strstr(cs, "long") || strstr(cs, "short")) {
-            jscheck = "(typeof args[%d] === 'number' || typeof args[%d] === 'bigint')";
-          } else if (strstr(cs, "bool")) {
-            jscheck = "(typeof args[%d] === 'boolean')";
-          } else {
-            /* Discriminate true string parms from compound types
-               containing "string" or "char" in their name (e.g.
-               std::map<std::string, T>, std::vector<char>) via the
-               ctype typemap -- only std::string / const std::string&
-               have ctype `const char*`. */
-            String *ctype_p = Getattr(q, "tmap:ctype");
-            if (ctype_p && (Strstr(ctype_p, "char*") || Strstr(ctype_p, "char *"))) {
-              jscheck = "(typeof args[%d] === 'string')";
-            }
-          }
-          if (jscheck) {
-            if (Len(prim_checks) > 0) Printv(prim_checks, " && ", NIL);
-            /* The format string has %d twice -- printf with same arg
-               value substituted for both. */
-            char chk[256];
-            snprintf(chk, sizeof(chk), jscheck, parm_idx, parm_idx);
-            Printv(prim_checks, chk, NIL);
-          }
-          if (tres) Delete(tres);
-          Delete(tstr); Delete(ts);
-        }
-      }
-    }
-    if (Len(dispatch_idxs) > 0) {
-      Setattr(entry, "dispatch_idxs", dispatch_idxs);
-      Setattr(entry, "dispatch_clss", dispatch_clss);
-    } else {
-      Delete(dispatch_idxs); Delete(dispatch_clss);
-    }
-    if (Len(prim_checks) > 0) Setattr(entry, "prim_checks", prim_checks);
-    else Delete(prim_checks);
-    /* Build per-arg conversion list so the ctor dispatcher can emit
-       proper wasm-call arguments instead of blind `__unwrap_args(...)`.
-       For each input parm: vector-typed -> `__unwrap(__arr_to_vec(args[i], V))`,
-       class -> `__unwrap(args[i])`, primitive -> `args[i]`.
-       String parm (`const char*` / `std::string` / `const std::string&`):
-       wasm export expects a pointer to a UTF-8 buffer in wasm memory --
-       passing a raw JS string makes the C++ side read engine-internal
-       memory ("emsc..." garbage).  Build a malloc + stringToUTF8 +
-       free dance for each string parm.  The dispatcher (in the
-       overload-emission block below) prepends the prologue / appends
-       the free per case. */
-    {
-      String *call_args_js = NewString("");
-      String *str_prologue = NewString("");
-      String *str_free     = NewString("");
-      int pi = 0;
-      for (Parm *q = p; q; q = nextSibling(q), ++pi) {
-        if (is_in_numinputs0(q)) continue;
-        if (Len(call_args_js) > 0) Printv(call_args_js, ", ", NIL);
-        SwigType *t = Getattr(q, "type");
-        if (String *vec_cls = vector_class_name(t)) {
-          Printf(call_args_js, "__unwrap(__arr_to_vec(args[%d], %s))", pi, Char(vec_cls));
-        } else if (is_registered_class_type(t)) {
-          Printf(call_args_js, "__unwrap(args[%d])", pi);
-        } else {
-          /* Detect string-typed parm via the ctype typemap, which is
-             `const char*` for std::string / const std::string& only
-             (wasm_js.swg).  Compound types like std::map<std::string,
-             T> have ctype EM_VAL, so they don't match here.  We do
-             NOT fall back to substring matching on the typename --
-             "std::map<std::string, T>" contains "string" but is not
-             a string parm. */
-          bool is_string = false;
-          String *ctype = Getattr(q, "tmap:ctype");
-          if (ctype && (Strstr(ctype, "char*") || Strstr(ctype, "char *"))) {
-            is_string = true;
-          }
-          if (is_string) {
-            Printf(call_args_js, "__ps%d", pi);
-            Printf(str_prologue,
-              "            const __nps%d = M.lengthBytesUTF8(args[%d]);\n"
-              "            const __ps%d  = M._malloc(__nps%d + 1);\n"
-              "            M.stringToUTF8(args[%d], __ps%d, __nps%d + 1);\n",
-              pi, pi, pi, pi, pi, pi, pi);
-            Printf(str_free,
-              "            M._free(__ps%d);\n", pi);
-          } else {
-            /* long long / casadi_int cross the boundary as wasm i64; under
-               WASM_BIGINT the JS caller must pass a BigInt (mirrors the
-               method-path `jsarg` for long long).  `long` is i32 in wasm32,
-               so only wrap (unsigned) long long.  Idempotent on BigInts. */
-            SwigType *tres = SwigType_typedef_resolve_all(Copy(t));
-            SwigType *eff  = tres ? tres : t;
-            SwigType *bare = SwigType_ltype(Copy(eff));
-            if (bare && SwigType_isreference(bare)) SwigType_del_reference(bare);
-            int tk = SwigType_type(bare ? bare : eff);
-            if (tk == T_LONGLONG || tk == T_ULONGLONG)
-              Printf(call_args_js, "BigInt(args[%d])", pi);
-            else
-              Printf(call_args_js, "args[%d]", pi);
-            if (bare) Delete(bare);
-            if (tres) Delete(tres);
-          }
-        }
-      }
-      Setattr(entry, "call_args_js", call_args_js);
-      if (Len(str_prologue) > 0) {
-        Setattr(entry, "str_prologue", str_prologue);
-        Setattr(entry, "str_free",     str_free);
-      } else {
-        Delete(str_prologue); Delete(str_free);
-      }
-      Delete(call_args_js);
-    }
+    /* One dispatch entry per JS arity: the full one plus a phantom per
+       defaulted suffix (`new Sparsity()` for `Sparsity(casadi_int=0)`).
+       Same machinery as functions and methods: build_arg_check
+       discriminates (classes, dicts and other containers via their
+       probes, primitives via typeof) and emit_js_body marshals (jsin /
+       jsarg / jsfree typemaps, EM_VAL params through __unwrap), with
+       build_defaults_prologue filling the missing arguments.  A null
+       return type leaves the wasm result -- the new object's pointer --
+       unmarshalled. */
     if (!ctor_overloads) ctor_overloads = NewList();
-    Append(ctor_overloads, entry);
-
-    /* Default-arg phantom overloads (so `new M.Sparsity()` works when
-       the C++ ctor is `Sparsity(casadi_int dummy=0)`).  Register
-       additional entries at lower arities; each truncated entry's
-       call_args_js fills in defaults for the missing trailing args. */
     int max_js_arity = parm_arity_js(p);
     int first_def = first_default_arity(p);
-    /* Re-read dispatch_idxs/clss from the entry (the source-side
-       locals may have been freed by the Setattr-or-Delete branch). */
-    String *orig_idxs = (String *)Getattr(entry, "dispatch_idxs");
-    String *orig_clss = (String *)Getattr(entry, "dispatch_clss");
-    if (first_def >= 0 && first_def < max_js_arity) {
-      for (int trunc = first_def; trunc < max_js_arity; ++trunc) {
-        Hash *tentry = NewHash();
-        char tar[16]; snprintf(tar, sizeof(tar), "%d", trunc);
-        Setattr(tentry, "arity", NewString(tar));
-        Setattr(tentry, "swig_name", Copy(swig_name));
-        /* Class-typed parm dispatch checks: only apply to indices
-           below `trunc` (the missing ones are filled by defaults so
-           probing them is moot).  Build the filtered idxs/clss
-           strings. */
-        String *tidxs = NewString("");
-        String *tclss = NewString("");
-        if (orig_idxs && orig_clss) {
-          List *idx_list = Split(orig_idxs, ' ', -1);
-          List *cls_list = Split(orig_clss, ' ', -1);
-          for (int k = 0; k < Len(idx_list); ++k) {
-            int idx_n = atoi(Char((String*)Getitem(idx_list, k)));
-            if (idx_n < trunc) {
-              if (Len(tidxs) > 0) { Printv(tidxs, " ", NIL); Printv(tclss, " ", NIL); }
-              Printf(tidxs, "%d", idx_n);
-              Printv(tclss, (String*)Getitem(cls_list, k), NIL);
-            }
-          }
-          Delete(idx_list); Delete(cls_list);
+    int lo_arity = (first_def >= 0 && first_def < max_js_arity) ? first_def : max_js_arity;
+    for (int trunc = lo_arity; trunc <= max_js_arity; ++trunc) {
+      Hash *entry = NewHash();
+      char arity_str[16]; snprintf(arity_str, sizeof(arity_str), "%d", trunc);
+      Setattr(entry, "arity", NewString(arity_str));
+      String *type_checks = NewString("");
+      int pi = 0;
+      for (Parm *q = p; q; q = nextSibling(q)) {
+        if (is_in_numinputs0(q)) continue;
+        if (pi >= trunc) break;
+        /* The copy constructor takes an instance only: a jstypecheck/
+           jsarg pair that coerces other values into the class would
+           call this very constructor again, and those values belong to
+           the other one-argument overloads. */
+        String *own = lookup_js_class(Getattr(q, "type"));
+        bool self_copy = trunc == 1 && max_js_arity == 1 && own && Equal(own, class_jsname);
+        if (self_copy) Setattr(q, "wasmjs:selfcopy", "1");
+        String *check = self_copy ? NewStringf("args[%d] instanceof %s", pi, class_jsname)
+                                  : build_arg_check(q, pi);
+        if (check) {
+          if (Len(type_checks) > 0) Printv(type_checks, " && ", NIL);
+          Printv(type_checks, check, NIL);
+          Delete(check);
         }
-        if (Len(tidxs) > 0) {
-          Setattr(tentry, "dispatch_idxs", tidxs);
-          Setattr(tentry, "dispatch_clss", tclss);
-        } else { Delete(tidxs); Delete(tclss); }
-        /* Build a truncated call_args_js: real args[0..trunc-1] for
-           the present positions, then literal defaults for the rest. */
-        String *t_call_args = NewString("");
-        String *t_str_prologue = NewString("");
-        String *t_str_free     = NewString("");
-        String *t_prim = NewString("");   /* typeof discriminators for the present primitive args */
-        int pi = 0;
-        for (Parm *q2 = p; q2; q2 = nextSibling(q2)) {
-          if (is_in_numinputs0(q2)) continue;
-          if (Len(t_call_args) > 0) Printv(t_call_args, ", ", NIL);
-          if (pi < trunc) {
-            SwigType *t2 = Getattr(q2, "type");
-            if (String *vec_cls = vector_class_name(t2)) {
-              Printf(t_call_args, "__unwrap(__arr_to_vec(args[%d], %s))", pi, Char(vec_cls));
-            } else if (is_registered_class_type(t2)) {
-              Printf(t_call_args, "__unwrap(args[%d])", pi);
-            } else {
-              /* Primitive / string present arg: emit the call value, a
-                 typeof discriminator (so same-arity overloads differing
-                 only in primitive types are told apart), and BigInt-wrap
-                 (unsigned) long long for the i64 ABI (mirrors the
-                 full-arity branch). */
-              SwigType *ts2 = Copy(t2);
-              SwigType *tr2 = SwigType_typedef_resolve_all(ts2);
-              String *tstr2 = SwigType_str(tr2 ? tr2 : ts2, 0);
-              const char *cs2 = Char(tstr2);
-              String *ctype2 = Getattr(q2, "tmap:ctype");
-              bool is_string = ctype2 && (Strstr(ctype2, "char*") || Strstr(ctype2, "char *"));
-              if (Len(t_prim) > 0) Printv(t_prim, " && ", NIL);
-              if (is_string) {
-                Printf(t_call_args, "__ps%d", pi);
-                Printf(t_str_prologue,
-                  "            const __nps%d = M.lengthBytesUTF8(args[%d]);\n"
-                  "            const __ps%d  = M._malloc(__nps%d + 1);\n"
-                  "            M.stringToUTF8(args[%d], __ps%d, __nps%d + 1);\n",
-                  pi, pi, pi, pi, pi, pi, pi);
-                Printf(t_str_free, "            M._free(__ps%d);\n", pi);
-                Printf(t_prim, "(typeof args[%d] === 'string')", pi);
-              } else if (strstr(cs2, "bool")) {
-                Printf(t_call_args, "args[%d]", pi);
-                Printf(t_prim, "(typeof args[%d] === 'boolean')", pi);
-              } else {
-                SwigType *bare2 = SwigType_ltype(Copy(tr2 ? tr2 : ts2));
-                int tk2 = SwigType_type(bare2);
-                if (tk2 == T_LONGLONG || tk2 == T_ULONGLONG)
-                  Printf(t_call_args, "BigInt(args[%d])", pi);
-                else
-                  Printf(t_call_args, "args[%d]", pi);
-                Printf(t_prim, "(typeof args[%d] === 'number' || typeof args[%d] === 'bigint')", pi, pi);
-                if (bare2) Delete(bare2);
-              }
-              Delete(tstr2); if (tr2) Delete(tr2); Delete(ts2);
-            }
-          } else {
-            /* Fill in C++ default as a JS literal.  Reuse the
-               build_defaults_prologue logic per parm. */
-            String *val = Getattr(q2, "value");
-            SwigType *t2 = Getattr(q2, "type");
-            SwigType *tres = t2 ? SwigType_typedef_resolve_all(t2) : 0;
-            String *ts = SwigType_str(tres ? tres : t2, 0);
-            const char *cs = ts ? Char(ts) : "";
-            bool emitted = false;
-            if (val && Len(val) > 0) {
-              const char *vs = Char(val);
-              bool looks_numeric = false;
-              { const char *q3 = vs; while (*q3 == ' ') ++q3;
-                if (*q3 == '-' || *q3 == '+') ++q3;
-                if (*q3 >= '0' && *q3 <= '9') looks_numeric = true; }
-              bool is_bool_kw = (strcmp(vs, "true") == 0 || strcmp(vs, "false") == 0);
-              bool is_string_lit = (vs[0] == '"');
-              if (is_bool_kw) { Printv(t_call_args, vs, NIL); emitted = true; }
-              else if (looks_numeric) {
-                if (strstr(cs, "int") || strstr(cs, "long") || strstr(cs, "short")) {
-                  Printf(t_call_args, "%sn", vs);
-                } else { Printv(t_call_args, vs, NIL); }
-                emitted = true;
-              } else if (is_string_lit) {
-                /* String-literal default for a `const char*` /
-                   `std::string` parm: malloc it into wasm memory and
-                   pass the pointer, just like for explicit string args.
-                   Passing the raw JS string literal would make the
-                   wasm side read engine-internal memory ("emsc...").
-                   Reuse __ps<pi> naming. */
-                bool is_str_parm = false;
-                String *ctype3 = Getattr(q2, "tmap:ctype");
-                if (ctype3 && (Strstr(ctype3, "char*") || Strstr(ctype3, "char *"))) {
-                  is_str_parm = true;
-                } else if (strstr(cs, "string") || strstr(cs, "char")) {
-                  is_str_parm = true;
-                }
-                if (is_str_parm) {
-                  Printf(t_call_args, "__ps%d", pi);
-                  Printf(t_str_prologue,
-                    "            const __nps%d = M.lengthBytesUTF8(%s);\n"
-                    "            const __ps%d  = M._malloc(__nps%d + 1);\n"
-                    "            M.stringToUTF8(%s, __ps%d, __nps%d + 1);\n",
-                    pi, vs, pi, pi, vs, pi, pi);
-                  Printf(t_str_free,
-                    "            M._free(__ps%d);\n", pi);
-                } else {
-                  Printv(t_call_args, vs, NIL);
-                }
-                emitted = true;
-              }
-            }
-            if (!emitted) Printv(t_call_args, "undefined", NIL);
-            if (ts) Delete(ts);
-            if (tres) Delete(tres);
-          }
-          ++pi;
-        }
-        Setattr(tentry, "call_args_js", t_call_args);
-        if (Len(t_str_prologue) > 0) {
-          Setattr(tentry, "str_prologue", t_str_prologue);
-          Setattr(tentry, "str_free",     t_str_free);
-        } else {
-          Delete(t_str_prologue); Delete(t_str_free);
-        }
-        /* prim_checks for the PRESENT primitive args: lets same-arity
-           overloads differing only in primitive types coexist (e.g.
-           Slice(i, bool) vs the Slice(start, stop, step=1) phantom). */
-        if (Len(t_prim) > 0) Setattr(tentry, "prim_checks", t_prim);
-        else Delete(t_prim);
-        Append(ctor_overloads, tentry);
+        ++pi;
       }
+      if (Len(type_checks) > 0) Setattr(entry, "type_checks", type_checks);
+      Delete(type_checks);
+      String *js_body = NewString("");
+      if (trunc > 0) {
+        Printf(js_body, "      const [");
+        for (int k = 0; k < trunc; ++k) Printf(js_body, "%sa%d", k ? ", " : "", k);
+        Printf(js_body, "] = args;\n");
+      }
+      String *defaults = build_defaults_prologue(p, trunc);
+      String *body = emit_js_body(p, 0, swig_name, "");
+      Printv(js_body, defaults, body, NIL);
+      Setattr(entry, "js_body", js_body);
+      Delete(js_body); Delete(defaults); Delete(body);
+      Append(ctor_overloads, entry);
     }
 
     Delete(swig_name); Delete(decls); Delete(args); Delete(cmangle);
