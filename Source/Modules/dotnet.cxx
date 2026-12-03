@@ -159,6 +159,8 @@ private:
   SwigType *bareType(SwigType *t);
   String *lookupTypemap(const char *method, SwigType *t);
   std::string csType(SwigType *t, bool out);
+  /* Parameters of overridable (director) methods: sequences arrive as indexable IReadOnlyList<T> */
+  bool overridable_params;
   std::string docComment(Node *n, const std::string &indent);
   void addMember(const Member &m);
   void emitClass(Node *n);
@@ -180,7 +182,7 @@ DOTNET::DOTNET() :
   f_directors(0), f_directors_h(0), f_cs_runtime(0), f_cs_code(0), f_cs_module(0), f_cs_factories(0), f_cs_native(0),
   f_cs_classes(0), f_cs_globals(0), f_cs_register(0), f_cs_init(0), module_name(0), ns_name(0), moduleclass_name(0), dll_name(0),
   class_name(0), class_node(0), class_has_destructor(false), class_proxycode(0),
-  cur_kind(CK_GLOBAL), cur_name(0), enum_next(0) {
+  cur_kind(CK_GLOBAL), cur_name(0), enum_next(0), overridable_params(false) {
   /* Directors: the constructor gets the C# object as hidden first argument */
   Delete(none_comparison);
   none_comparison = NewString("$arg && $arg->kind == SWIG_RV_FUN");
@@ -1151,7 +1153,7 @@ std::string DOTNET::csType(SwigType *t, bool out) {
       List *args = templateArgs(rt);
       if (Strcmp(prefix, "std::vector") == 0 && Len(args) >= 1) {
 	std::string e = csType(Getitem(args, 0), out);
-	if (!e.empty()) r = (out ? "System.Collections.Generic.List<" : "System.Collections.Generic.IEnumerable<") + e + ">";
+	if (!e.empty()) r = (out ? "System.Collections.Generic.List<" : overridable_params ? "System.Collections.Generic.IReadOnlyList<" : "System.Collections.Generic.IEnumerable<") + e + ">";
       } else if (Strcmp(prefix, "std::map") == 0 && Len(args) >= 2) {
 	std::string k = csType(Getitem(args, 0), out), v = csType(Getitem(args, 1), out);
 	if (k == "string" && !v.empty()) r = (out ? "System.Collections.Generic.Dictionary<string, " : "System.Collections.Generic.IDictionary<string, ") + v + ">";
@@ -1194,6 +1196,8 @@ bool DOTNET::overloadInfo(Node *n, Overload &o) {
   bool defaults = false;
   std::set<std::string> used;
   int idx = 0;
+  /* An override receives what C++ passes and indexes it (arg[0]), as in Python */
+  overridable_params = cur_kind == CK_MEMBER && is_member_director(n);
   for (Parm *p = l; p; p = nextSibling(p)) {
     if (skip_self) {
       skip_self = false;
@@ -1203,6 +1207,7 @@ bool DOTNET::overloadInfo(Node *n, Overload &o) {
       std::string r = csType(Getattr(p, "type"), true);
       if (r.empty()) {
 	fail_type = Char(SwigType_str(Getattr(p, "type"), 0));
+	overridable_params = false;
 	return false;
       }
       o.outs.push_back(r);
@@ -1211,6 +1216,7 @@ bool DOTNET::overloadInfo(Node *n, Overload &o) {
     std::string a = csType(Getattr(p, "type"), false);
     if (a.empty()) {
       fail_type = Char(SwigType_str(Getattr(p, "type"), 0));
+      overridable_params = false;
       return false;
     }
     o.types.push_back(a);
@@ -1229,6 +1235,7 @@ bool DOTNET::overloadInfo(Node *n, Overload &o) {
     o.nin++;
     idx++;
   }
+  overridable_params = false;
   SwigType *rt = Getattr(n, "type");
   std::string ret;
   if (cur_kind != CK_CTOR && rt && SwigType_type(rt) != T_VOID) {
