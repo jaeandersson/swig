@@ -984,9 +984,9 @@ public:
         Printv(f_stubs_py, f_stubs_module, NIL);
 
       /* Emit __all__ listing every top-level public name.  Without this,
-       * pyright refuses to treat `from .casadi import *` in __init__.pyi
+       * pyright refuses to treat `from .module import *` in __init__.pyi
        * as a full re-export, and inherited methods on re-exported classes
-       * resolve as "Unknown" at use sites (e.g. MX.sym).  Scan the buffer
+       * resolve as "Unknown" at use sites.  Scan the buffer
        * for column-0 definitions: `class NAME`, `def NAME`, and
        * module-level `NAME: TYPE` assignments. */
       Hash *seen = NewHash();
@@ -2731,9 +2731,8 @@ public:
    * expression — we don't recycle it.
    *
    * Fallback for SWIG-builtin typemaps (e.g. the primitive `int` /
-   * `double` typemaps defined outside casadi.i) goes through
-   * stubType(doc) which does alias lookup + raw-junk filter.  This
-   * keeps the tool usable outside casadi too. */
+   * `double` typemaps defined outside the interface) goes through
+   * stubType(doc) which does alias lookup + raw-junk filter. */
   String *pickStub(Parm *pj, bool is_output) {
     const char *attr = is_output ? "tmap:in:pystub_out" : "tmap:in:pystub_in";
     String *pystub = Getattr(pj, attr);
@@ -2803,8 +2802,8 @@ public:
      *     supported via pragmaDirective but new code should prefer
      *     %stub_alias_in which also defines a SWIG token `TOK_IN` for
      *     use inside hand-written %stub_* invocations).
-     * Widening is for input-position types that casadi's to_ptr<>
-     * accepts beyond what the typemap doc string suggests. */
+     * Widening is for input-position types whose conversion accepts
+     * more than the typemap doc string suggests. */
     stubDrainAliasBuffer(stub_alias_in_table,  "stubs_alias_in_table");
     stubDrainAliasBuffer(stub_alias_out_table, "stubs_alias_out_table");
     {
@@ -2819,7 +2818,7 @@ public:
     }
 
     /* Raw C++ types sneak through when a function isn't covered by
-     * a casadi_typemaps invocation.  Punt to Any. */
+     * a stub-annotated typemap.  Punt to Any. */
     for (int i = 0; i < n; ++i) {
       if (s[i] == '<' || s[i] == '*' || s[i] == '&')
         return NewString("Any");
@@ -2861,7 +2860,7 @@ public:
     /* Primitive and class names pass through verbatim.  The historical
      * `dict:T` / `[T]` / `(T,U)` parsing branches were retired in
      * favour of the `pystub_in=` / `pystub_out=` typemap attributes
-     * authored at the %casadi_template / %casadi_typemaps call site —
+     * authored on the interface's typemaps —
      * SWIG typemap doc= strings are a display label, not a Python
      * type expression. */
     return NewStringWithSize(s, n);
@@ -2979,11 +2978,14 @@ public:
             else if (rt) {
               String *sname = SwigType_namestr(rt);
               if (sname) {
-                const char *cs = Char(sname);
-                if (strncmp(cs, "casadi::", 8) == 0)
-                  ret_fallback = NewString(cs + 8);
+                /* `ns::Foo` -> `Foo`: one namespace level, as classes
+                   are named in the module; deeper scopes stay. */
+                String *prefix = Swig_scopename_prefix(sname);
+                if (prefix && !Strstr(prefix, "::") && !Equal(prefix, "std"))
+                  ret_fallback = Swig_scopename_last(sname);
                 else
                   ret_fallback = Copy(sname);
+                Delete(prefix);
                 Delete(sname);
               }
             }
@@ -3299,7 +3301,7 @@ public:
     }
     /* Module-level (empty indent): emit `NAME: TYPE = ...` so pyright
      * doesn't flag re-imports (e.g. `from numpy import *` after
-     * `from casadi import *`) as reassignments of a Final.  Class-body
+     * `from module import *`) as reassignments of a Final.  Class-body
      * members keep plain `NAME: TYPE`. */
     String *value = stubEnumValue(n);
     if (Len(indent) == 0)

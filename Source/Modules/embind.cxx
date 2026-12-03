@@ -3,7 +3,7 @@
  *
  * SWIG language module that emits Emscripten Embind C++ bindings
  * (EMSCRIPTEN_BINDINGS(...) blocks).  Intended to leverage SWIG's parsing,
- * %ignore/%rename, and feature filtering for large APIs (e.g. CasADi) without
+ * %ignore/%rename, and feature filtering for large APIs without
  * writing the Embind boilerplate by hand.
  *
  * Status: experimental, free functions + classes (methods, default ctor) only.

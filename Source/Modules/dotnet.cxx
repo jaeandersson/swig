@@ -21,8 +21,8 @@
  * C# signatures coincide are merged into one C# method calling the
  * dispatcher.  Trailing default arguments become one C# overload per arity.
  *
- * C# types come from the cstype typemap (primitives, casadi's GenericType,
- * ...), std::vector / std::map<std::string, .> / std::pair, and the proxy
+ * C# types come from the cstype typemap (primitives, an interface's own
+ * variant types, ...), std::vector / std::map<std::string, .> / std::pair, and the proxy
  * classes.  Proxies inherit from their first wrapped base; members of further
  * bases are repeated in the derived class.
  * ----------------------------------------------------------------------------- */

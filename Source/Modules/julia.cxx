@@ -1485,8 +1485,14 @@ public:
             for (const char *c = Char(dv); *c; ++c)
               if (!(isdigit(*c) || *c == '.' || *c == '-' || *c == '+' || *c == 'e')) { numeric = false; break; }
             if (numeric) Printv(jdv, dv, NIL);
-            else if (Strcmp(dv, "inf") == 0 || Strcmp(dv, "casadi::inf") == 0) Printv(jdv, "Inf", NIL);
-            else if (Strcmp(dv, "-inf") == 0 || Strcmp(dv, "-casadi::inf") == 0) Printv(jdv, "-Inf", NIL);
+            else {
+              /* `inf` / `-inf`, possibly namespace-qualified (`ns::inf`) */
+              bool neg = Char(dv)[0] == '-';
+              String *abs_dv = NewString(Char(dv) + (neg ? 1 : 0));
+              String *name = Swig_scopename_last(abs_dv);
+              if (Strcmp(name, "inf") == 0) Printv(jdv, neg ? "-Inf" : "Inf", NIL);
+              Delete(name); Delete(abs_dv);
+            }
           }
         }
         Append(jarg_defaults, jdv);

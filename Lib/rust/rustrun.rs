@@ -526,7 +526,7 @@ pub mod rt {
                 Object(std::rc::Rc::new(Handle { ptr: swig_rv_ptr(v.0), ty: swig_rv_type(v.0), own, del }))
             }
         }
-        /// The SWIG type name, e.g. _p_casadi__Function
+        /// The SWIG type name, e.g. _p_ns__Foo
         pub fn type_name(&self) -> String {
             let rv = RV::ptr(self.0.ptr, self.0.ty, false);
             unsafe { std::ffi::CStr::from_ptr(swig_rv_type_name(rv.0)).to_string_lossy().into_owned() }
