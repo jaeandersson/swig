@@ -95,6 +95,7 @@ private:
   String *f_cs_runtime;   /* csrun.cs */
   String *f_cs_code;      /* %insert("dotnet"): namespace level */
   String *f_cs_module;    /* %insert("dotnetmodule"): module class body */
+  String *f_cs_factories; /* %insert("dotnetfactories"): factories class body (base of the module class) */
   String *f_cs_native;    /* DllImport declarations */
   String *f_cs_classes;
   String *f_cs_globals;   /* module class members */
@@ -122,6 +123,7 @@ private:
   };
   std::map<Node *, std::vector<Member> > class_members;
   std::vector<Member> global_members;
+  std::vector<Member> factory_members;  /* factories named like the classes */
   /* Properties being assembled from getters and setters: class -> name -> parts */
   struct Prop {
     std::string type, get, set;
@@ -175,7 +177,7 @@ private:
 
 DOTNET::DOTNET() :
   f_begin(0), f_runtime(0), f_header(0), f_wrappers(0), f_init(0), f_initbeforefunc(0),
-  f_directors(0), f_directors_h(0), f_cs_runtime(0), f_cs_code(0), f_cs_module(0), f_cs_native(0),
+  f_directors(0), f_directors_h(0), f_cs_runtime(0), f_cs_code(0), f_cs_module(0), f_cs_factories(0), f_cs_native(0),
   f_cs_classes(0), f_cs_globals(0), f_cs_register(0), f_cs_init(0), module_name(0), ns_name(0), moduleclass_name(0), dll_name(0),
   class_name(0), class_node(0), class_has_destructor(false), class_proxycode(0),
   cur_kind(CK_GLOBAL), cur_name(0), enum_next(0) {
@@ -246,6 +248,7 @@ int DOTNET::top(Node *n) {
   f_cs_runtime = NewString("");
   f_cs_code = NewString("");
   f_cs_module = NewString("");
+  f_cs_factories = NewString("");
   f_cs_native = NewString("");
   f_cs_classes = NewString("");
   f_cs_globals = NewString("");
@@ -263,6 +266,7 @@ int DOTNET::top(Node *n) {
   Swig_register_filebyname("csruntime", f_cs_runtime);
   Swig_register_filebyname("dotnet", f_cs_code);
   Swig_register_filebyname("dotnetmodule", f_cs_module);
+  Swig_register_filebyname("dotnetfactories", f_cs_factories);
   Swig_register_filebyname("dotnetinit", f_cs_init);
 
   Node *mod = Getattr(n, "module");
@@ -315,7 +319,22 @@ int DOTNET::top(Node *n) {
   Printf(f_cs, "}\n\n");
   Printf(f_cs, "internal static class SwigProxies {\n  internal static void Register() {\n%s%s  }\n}\n\n", f_cs_register, f_cs_init);
   Printf(f_cs, "%s", f_cs_classes);
-  Printf(f_cs, "public static partial class %s {\n", moduleclass_name);
+  /* The factories named like the classes live in a base class of the module class: "using static" imports
+     only the members a class declares itself, so it brings in the free functions and leaves the class
+     names (DM.zeros, Function.load) to the classes; ca.DM(...) still finds them by inheritance */
+  Printf(f_cs, "/// <summary>Factories named like the classes (%s.Foo(...) is new Foo(...)), inherited by the module class %s</summary>\n", moduleclass_name, moduleclass_name);
+  Printf(f_cs, "public abstract class SwigFactories {\n  private protected SwigFactories() {}\n");
+  {
+    std::set<std::string> keys;
+    for (size_t i = 0; i < factory_members.size(); ++i) {
+      if (!factory_members[i].key.empty() && !keys.insert(factory_members[i].key).second) continue;
+      Printf(f_cs, "%s", factory_members[i].code.c_str());
+    }
+  }
+  Printf(f_cs, "%s", f_cs_factories);
+  Printf(f_cs, "}\n\n");
+  Printf(f_cs, "/// <summary>The free functions, constants and globals; using static %s.%s brings them in scope</summary>\n", ns_name, moduleclass_name);
+  Printf(f_cs, "public abstract partial class %s : SwigFactories {\n  private %s() {}\n", moduleclass_name, moduleclass_name);
   {
     std::set<std::string> keys;
     for (size_t i = 0; i < global_members.size(); ++i) {
@@ -1449,7 +1468,7 @@ void DOTNET::emitCs(Node *n, const std::string &dispatcher) {
       fm.inherit = false;
       fm.code = indent + "/// <summary>A new " + cname + ", as new " + cname + "(...)</summary>\n" +
 	indent + "public static " + cname + " " + cname + "(" + params + ") => new " + cname + "(" + callargs + ");\n";
-      global_members.push_back(fm);
+      factory_members.push_back(fm);
     }
   }
   if (groups.empty() && !skipped.empty()) {
