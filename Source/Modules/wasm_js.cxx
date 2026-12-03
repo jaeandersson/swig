@@ -4106,8 +4106,12 @@ int WASM_JS::memberfunctionHandler(Node *n) {
   if (!class_cname) return Language::memberfunctionHandler(n);
 
   String *jsraw_raw = Getattr(n, "sym:name");
-  String *mname = Getattr(n, "name");
-  if (Strstr(mname, "operator")) return Language::memberfunctionHandler(n);
+  /* An operator is wrapped only when the interface renamed it to an
+     identifier (e.g. a conversion operator to `to_T`); its C symbol then
+     takes the JS name, as `operator T` is no C identifier. */
+  if (Strstr(jsraw_raw, "operator")) return Language::memberfunctionHandler(n);
+  String *cxx_name = Getattr(n, "name");
+  String *mname = Strstr(cxx_name, "operator") ? Getattr(n, "sym:name") : cxx_name;
 
   /* Strip __SWIG_N suffix so all overloads share the same JS-facing name. */
   String *jsraw = NewString(jsraw_raw);
@@ -4129,7 +4133,7 @@ int WASM_JS::memberfunctionHandler(Node *n) {
   String *args  = parm_args(p);
   String *jsargs = js_arg_names(p);
   String *ret_t  = effective_return_ctype(rt, p);
-  String *call_e = NewStringf("self->%s(%s)", mname, args);
+  String *call_e = NewStringf("self->%s(%s)", cxx_name, args);
   String *body   = cpp_call_body(p, rt, call_e);
 
   /* Wrapper signature: self flows through as an EM_VAL handle just like
@@ -4324,8 +4328,9 @@ int WASM_JS::staticmemberfunctionHandler(Node *n) {
   if (!class_cname) return Language::staticmemberfunctionHandler(n);
 
   String *jsraw  = Getattr(n, "sym:name");
-  String *mname  = Getattr(n, "name");
-  if (Strstr(mname, "operator")) return Language::staticmemberfunctionHandler(n);
+  if (Strstr(jsraw, "operator")) return Language::staticmemberfunctionHandler(n);  /* not renamed */
+  String *cxx_name = Getattr(n, "name");
+  String *mname  = Strstr(cxx_name, "operator") ? jsraw : cxx_name;
   String *jsname = NewString(jsraw);
   const char *suf = Strstr(jsname, "__SWIG_");
   if (suf) Delslice(jsname, suf - Char(jsname), DOH_END);
@@ -4342,7 +4347,7 @@ int WASM_JS::staticmemberfunctionHandler(Node *n) {
   String *args  = parm_args(p);
   String *jsargs = js_arg_names(p);
   String *ret_t  = effective_return_ctype(rt, p);
-  String *call_e = NewStringf("%s::%s(%s)", class_cname, mname, args);
+  String *call_e = NewStringf("%s::%s(%s)", class_cname, cxx_name, args);
   String *body   = cpp_call_body(p, rt, call_e);
 
   Printf(class_cpp_section,
@@ -4467,8 +4472,9 @@ int WASM_JS::globalfunctionHandler(Node *n) {
   if (class_cname) return Language::globalfunctionHandler(n);
 
   String *jsraw = Getattr(n, "sym:name");
-  String *fname  = Getattr(n, "name");
-  if (Strstr(fname, "operator")) return Language::globalfunctionHandler(n);
+  if (Strstr(jsraw, "operator")) return Language::globalfunctionHandler(n);  /* not renamed */
+  String *cxx_name = Getattr(n, "name");
+  String *fname  = Strstr(cxx_name, "operator") ? jsraw : cxx_name;
   /* Strip __SWIG_N suffix from JS name */
   String *jsname = NewString(jsraw);
   const char *suf = Strstr(jsname, "__SWIG_");
@@ -4488,7 +4494,7 @@ int WASM_JS::globalfunctionHandler(Node *n) {
   String *args  = parm_args(p);
   String *jsargs = js_arg_names(p);
   String *ret_t  = effective_return_ctype(rt, p);
-  String *call_e = NewStringf("%s(%s)", fname, args);
+  String *call_e = NewStringf("%s(%s)", cxx_name, args);
   String *body   = cpp_call_body(p, rt, call_e);
 
   Printf(f_cpp_wrappers,
