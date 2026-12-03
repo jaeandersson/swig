@@ -2550,8 +2550,10 @@ int WASM_JS::classDirectorMethod(Node *n, Node *parent, String *super) {
   if (status == SWIG_OK) {
     Printf(w->code, "  try {\n");
     Printv(w->code, args_build, NIL);
+    /* apply() spreads __args: the override receives the C++ parameters
+       as separate arguments, as the .d.ts declares them. */
     Printf(w->code,
-      "    emscripten::val __ret = __js_self.call<emscripten::val>(\"%s\", __args);\n",
+      "    emscripten::val __ret = __js_self[\"%s\"].call<emscripten::val>(\"apply\", __js_self, __args);\n",
       name);
     if (is_void) {
       Printf(w->code, "    (void)__ret;\n");
