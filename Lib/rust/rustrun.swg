@@ -7,12 +7,22 @@
  * ----------------------------------------------------------------------------- */
 
 /* Last error (thread-local: wrappers may run on several Rust threads) */
+/* Trivially destructible: MinGW runs thread_local destructors on freed storage */
 static thread_local int SWIG_lasterror_code = 0;
-static thread_local std::string SWIG_lasterror_msg;
+static thread_local char *SWIG_lasterror_msg = 0;
+
+SWIGRUNTIME void SWIG_SetLastError(int code, const char *msg, size_t n) {
+  SWIG_lasterror_code = code;
+  char *m = (char*)realloc(SWIG_lasterror_msg, n + 1);
+  if (!m) return;
+  memcpy(m, msg, n);
+  m[n] = '\0';
+  SWIG_lasterror_msg = m;
+}
 
 SWIGRUNTIME void SWIG_Error(int code, const char *msg) {
-  SWIG_lasterror_code = code;
-  SWIG_lasterror_msg = msg ? msg : "";
+  if (!msg) msg = "";
+  SWIG_SetLastError(code, msg, strlen(msg));
 }
 
 SWIGRUNTIME void SWIG_Error_Format(int code, const char *format, ...) {
@@ -24,8 +34,7 @@ SWIGRUNTIME void SWIG_Error_Format(int code, const char *format, ...) {
   std::string s(n > 0 ? n : 0, '\0');
   if (n > 0) vsnprintf(&s[0], n + 1, format, arg);
   va_end(arg);
-  SWIG_lasterror_code = code;
-  SWIG_lasterror_msg = s;
+  SWIG_SetLastError(code, s.data(), s.size());
 }
 
 SWIGRUNTIME const char* SWIG_ErrorType(int code) {

@@ -149,7 +149,9 @@ public static class SwigRT {
   static SwigException LastError() {
     System.IntPtr p = swig_rv_last_error_msg();
     string msg = p == System.IntPtr.Zero ? "" : System.Runtime.InteropServices.Marshal.PtrToStringUTF8(p);
-    return new SwigException(swig_rv_last_error_code(), msg);
+    int code = swig_rv_last_error_code();
+    swig_rv_clear_error();
+    return new SwigException(code, msg);
   }
 
   // ---- deletes: immediate (Dispose) or queued (finalizers) ----

@@ -107,6 +107,7 @@ pub mod rt {
             } else {
                 std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
             };
+            swig_rv_clear_error();
             Error { code, message }
         }
     }

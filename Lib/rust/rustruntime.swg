@@ -1,5 +1,6 @@
 %insert(runtime) %{
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
 #include <stdio.h>

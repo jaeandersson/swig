@@ -7,8 +7,8 @@
 
 extern "C" {
 SWIGEXPORT int swig_rv_last_error_code() { return SWIG_lasterror_code; }
-SWIGEXPORT const char* swig_rv_last_error_msg() { return SWIG_lasterror_msg.c_str(); }
-SWIGEXPORT void swig_rv_clear_error() { SWIG_lasterror_code = 0; SWIG_lasterror_msg.clear(); }
+SWIGEXPORT const char* swig_rv_last_error_msg() { return SWIG_lasterror_msg ? SWIG_lasterror_msg : ""; }
+SWIGEXPORT void swig_rv_clear_error() { SWIG_lasterror_code = 0; free(SWIG_lasterror_msg); SWIG_lasterror_msg = 0; }
 
 SWIGEXPORT void swig_rv_free(SwigRV *v) { delete v; }
 
