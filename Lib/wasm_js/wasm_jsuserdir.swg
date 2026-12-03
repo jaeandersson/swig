@@ -1,7 +1,7 @@
 /* wasm_jsuserdir.swg
  *
  *  Compatibility shims for the python-target %stub_* macros (defined in
- *  Lib/python/pyuserdir.swg).  Casadi.i drives stub emission via two
+ *  Lib/python/pyuserdir.swg).  An interface drives stub emission via two
  *  channels:
  *    (1) Per-typemap `pystub_in=` / `pystub_out=` attributes -- consumed
  *        automatically by wasm_js.cxx::stub_emit_function via
@@ -16,7 +16,7 @@
  *
  *  The `%stub_alias_in` / `%stub_alias_out` macros DO carry useful
  *  cross-language widening info (input-position unions, e.g.
- *  "DM = bool | int | DM | Sequence[float]").  We emit them into the
+ *  "Matrix = bool | int | Matrix | Sequence[float]").  We emit them into the
  *  same stubs_alias_in_table / stubs_alias_out_table file slots so
  *  wasm_js.cxx can pick them up in future via the resolveStub
  *  protocol -- but for now they're parked there unread. */

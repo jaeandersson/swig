@@ -67,8 +67,8 @@
 %include <wasm_jsruntime.swg>
 
 // Argout support: %append_output is invoked from `argout` typemap bodies
-// (e.g. casadi.i's `xType &OUTPUT` produces
-// `%append_output(casadi::from_ptr($1))`).  For wasm-js we collect
+// (e.g. an interface's `T &OUTPUT` typemap producing
+// `%append_output(swig::from(*$1))`).  For wasm-js we collect
 // outputs into a fixed-size local array `_argouts[]` declared by the
 // codegen in wasm_js.cxx::cpp_call_body; the wrapper packs them into
 // the return.  Single-output case: wrapper directly returns `_argouts[0]`
@@ -80,7 +80,7 @@ _argouts[_argout_idx++] = (void*)(X);
 // %stub_* macros (python-target's stub-emission primitives) declared as
 // no-ops under -wasm-js -- the auto-generator in wasm_js.cxx picks
 // up `pystub_in`/`pystub_out` typemap attrs instead.  Loaded
-// unconditionally so casadi.i's %stub_alias_in / %stub_method calls
+// unconditionally so an interface's %stub_alias_in / %stub_method calls
 // don't error out.
 %include <wasm_jsuserdir.swg>
 
@@ -104,9 +104,8 @@ _argouts[_argout_idx++] = (void*)(X);
 
 // Value: local is std::string, typemap assigns directly.
 // `pystub_in="str"` lets the -stubs emitter render std::string params as
-// `string` in TypeScript .d.ts (casadi.i gates its own std::string
-// %casadi_typemaps registration out under SWIGWASMJS, so we carry the
-// stub annotation here).
+// `string` in TypeScript .d.ts (the std::string typemaps live here, so
+// they carry the stub annotation too).
 %typemap(in, tsstub_in="string") std::string %{ $1 = std::string($input); %}
 
 // Reference: parm_prologue declared `std::string* arg<N>;` and SWIG wraps
@@ -247,8 +246,8 @@ namespace swig {
 //                      Wrap with `emscripten::val::take_ownership($input)`
 //                      to operate on it as an emscripten::val.
 //
-// Casadi value types (DM/MX/SX/Sparsity/Function/vector<X>) get per-type
-// directorin/directorout typemaps in casadi.i so the JS side receives
+// An interface's own classes (and vectors of them) get per-type
+// directorin/directorout typemaps in its .i file so the JS side receives
 // proper proxy class instances (via M.__wrap_<C>) instead of raw {_ptr}
 // carriers.
 

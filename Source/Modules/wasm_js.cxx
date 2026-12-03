@@ -95,6 +95,22 @@ public:
      symbol in cpp_to_js_class.  Run before Language::top(n) so that
      js_marshal_return can wrap class-typed returns regardless of
      decl-vs-use order. */
+  /* Register a class under its qualified C++ name and under that name
+     with its enclosing scope dropped (`ns::Foo<ns::T>` -> `Foo<ns::T>`),
+     the form uses inside the namespace print it in.  std:: names are
+     always spelled out.  `vec`, when set, receives the same keys. */
+  void register_class_name(const String *qualified, String *jsname, Hash *vec) {
+    Setattr(cpp_to_js_class, qualified, jsname);
+    if (vec) Setattr(vec, qualified, jsname);
+    if (Strncmp(qualified, "std::", 5) == 0) return;
+    String *last = Swig_scopename_last(qualified);
+    if (last && Len(last) > 0 && Strcmp(last, qualified) != 0) {
+      Setattr(cpp_to_js_class, last, jsname);
+      if (vec) Setattr(vec, last, jsname);
+    }
+    Delete(last);
+  }
+
   void prepopulate_class_names(Node *n) {
     if (!n) return;
     String *nt = nodeType(n);
@@ -131,23 +147,10 @@ public:
           if (!is_vector_jsname) is_vector_jsname = NewHash();
           Setattr(is_vector_jsname, jsname, "1");
         }
-        if (Len(cn) > 8 && strncmp(Char(cn), "casadi::", 8) == 0) {
-          String *bare = NewString(Char(cn) + 8);
-          Setattr(cpp_to_js_class, bare, jsname);
-          if (is_vector) Setattr(cpp_to_js_vector_class, bare, jsname);
-          Delete(bare);
-        }
+        register_class_name(cn, jsname, is_vector ? cpp_to_js_vector_class : 0);
         String *ns = SwigType_namestr(t);
-        if (ns && Strcmp(ns, cn) != 0) {
-          Setattr(cpp_to_js_class, ns, jsname);
-          if (is_vector) Setattr(cpp_to_js_vector_class, ns, jsname);
-          if (Len(ns) > 8 && strncmp(Char(ns), "casadi::", 8) == 0) {
-            String *bare = NewString(Char(ns) + 8);
-            Setattr(cpp_to_js_class, bare, jsname);
-            if (is_vector) Setattr(cpp_to_js_vector_class, bare, jsname);
-            Delete(bare);
-          }
-        }
+        if (ns && Strcmp(ns, cn) != 0)
+          register_class_name(ns, jsname, is_vector ? cpp_to_js_vector_class : 0);
         if (ns) Delete(ns);
         Delete(cn);
       }
@@ -193,9 +196,8 @@ public:
 
   /* Phase 4.3 director hooks.  Emit a SwigDirector_<C> class plus
      per-virtual overrides that bridge into JS via emscripten::val.
-     Type coverage in classDirectorMethod is intentionally limited
-     to the set needed by casadi::Callback's virtual API:
-       std::vector<DM>, casadi_int, bool, std::string, void.
+     Argument and result conversion use the directorin/directorout
+     typemaps (see classDirectorMethod).
      For methods with unsupported parm/return types, the override is
      not emitted -- virtual dispatch falls through to the base C++
      impl.  Pre-Phase-4.3 callers see no behavior change. */
@@ -261,19 +263,19 @@ protected:
   Hash   *member_overload_counts;  /* per-class: jsname -> "N" (next index for C symbol) */
   Hash   *global_names_seen;       /* module-level: jsname -> "1" */
   Hash   *global_overload_counts;  /* module-level: fname -> "N" */
-  Hash   *cpp_to_js_class;         /* "casadi::Foo" -> "Foo" (the JS class name).
+  Hash   *cpp_to_js_class;         /* "ns::Foo" -> "Foo" (the JS class name).
                                        Populated in classHandler, consulted by
                                        js_marshal_return to wrap class-typed
                                        returns as `new Foo(__PRIVATE_CTOR, ptr)`. */
-  Hash   *mangle_to_jsname;        /* "_p_casadi__Foo" -> "Foo" (SWIG mangled
+  Hash   *mangle_to_jsname;        /* "_p_ns__Foo" -> "Foo" (SWIG mangled
                                        pointer-type name -> JS class name).
                                        Drives the swig_type_info::clientdata
                                        population in SWIG_WASMJS_init_cast_chains,
                                        so SWIG_WASMJS_NewPointerObj can call
                                        back into JS via M.__wrap_<JsName>. */
   Hash   *cpp_to_js_vector_class;  /* C++ vector type -> JS vector class name
-                                       (e.g. "std::vector< casadi::MX >" ->
-                                       "MXVector").  Subset of cpp_to_js_class
+                                       (e.g. "std::vector< ns::Foo >" ->
+                                       "FooVector").  Subset of cpp_to_js_class
                                        restricted to std::vector<> templates;
                                        lets call-site codegen auto-convert
                                        JS arrays <-> XVector at the boundary
@@ -285,13 +287,13 @@ protected:
                                        vs the linear scan over
                                        cpp_to_js_vector_class values. */
   Hash   *indexed_classes;         /* JS class name -> "1" for classes with
-                                       %feature("wasmjs:index") (SX/MX/DM):
+                                       %feature("wasmjs:index"):
                                        their instances are wrapped in an
                                        element-indexing Proxy (x[k], x[k]=v,
                                        x[[i,j]], x["a:b"], x.nz[k]). */
   Hash   *js_to_cpp_canonical;     /* JS class name -> canonical fully-
                                        qualified C++ type string (e.g.
-                                       "MX" -> "casadi::MX").  Populated
+                                       "Foo" -> "ns::Foo").  Populated
                                        at registration time; used at
                                        end-of-top() to emit
                                        `swig_can_<Class>` probe wrappers
@@ -303,9 +305,9 @@ protected:
                                        emit probes that are actually
                                        called. */
   Hash   *types_needing_typecheck_probes; /* mangled type name (e.g.
-                                       "std__mapT_std__string_casadi__MX_t")
+                                       "std__mapT_std__string_ns__Foo_t")
                                        -> C++ type string (e.g.
-                                       "std::map< std::string, casadi::MX >").
+                                       "std::map< std::string, ns::Foo >").
                                        For overload-dispatch on parm types
                                        that DON'T have a registered JS class
                                        (dicts, pairs, raw vectors); we emit
@@ -326,18 +328,18 @@ protected:
                                        js_body}>.  Built in
                                        staticmemberfunctionHandler, drained in
                                        classHandler end to emit a per-arity
-                                       dispatcher (so MX.sym("a") routes to
-                                       sym(name) not sym(name, undefined,
+                                       dispatcher (so Foo.make("a") routes to
+                                       make(name) not make(name, undefined,
                                        undefined)). */
   Hash   *member_overloads;        /* Same shape as static_overloads but for
                                        non-static member methods.  Lets
-                                       Sparsity.row(k) and Sparsity.row()
+                                       Foo.row(k) and Foo.row()
                                        coexist via args.length dispatch. */
   /* Per-jsname bucket of free-function TS stub overloads, populated
      during stub_emit_function(kind=0).  Each entry is
      List<Hash{precedence, body}>; drained at top()-end and emitted
      sorted ascending by precedence so TS overload-resolution picks
-     the most-specific matching overload (Sparsity < DM < SX < MX),
+     the most-specific matching overload,
      mirroring Swig_overload_rank's compile-time ranking. */
   Hash   *stub_free_fn_buckets;
   /* Preserves first-encounter order of buckets for deterministic
@@ -395,15 +397,15 @@ protected:
        4. container parm    -> `M._swig_can_<mangled>(__unwrap(args[i]))`
                                 (via register_typecheck_probe; fixes the
                                 "first-overload-wins" bug for things like
-                                rootfinder(name, solver, SXDict|MXDict|Function, opts))
+                                f(name, A|B|C, opts) whose overloads differ in a container type)
        5. anything else     -> NULL (caller treats as "always true") */
   String *build_arg_check(Parm *q, int pi, bool coerce = true) {
     SwigType *t = Getattr(q, "type");
     if (!t) return NULL;
     /* Generic hook: honor a JS typecheck typemap (jstypecheck) defined in
        the interface file, so the .i -- not this backend -- decides which
-       JS values match a given C++ type (e.g. accept a bare number/array
-       where casadi SX/MX/DM is expected).  $input -> args[pi]. */
+       JS values match a given C++ type (e.g. accept a bare number or array
+       where a matrix class is expected).  $input -> args[pi]. */
     Swig_typemap_attach_parms("jstypecheck", q, 0);
     String *jstc = coerce ? Getattr(q, "tmap:jstypecheck") : 0;
     if (jstc && Len(jstc) > 0) {
@@ -427,7 +429,7 @@ protected:
        T_DOUBLE / ... are scalar primitives that round-trip to JS as
        number or bigint.
        Important: gating on `tmap:ctype` (as we used to) misses
-       casadi_int / long long / double / etc. -- SWIG doesn't emit a
+       integer typedefs / long long / double / etc. -- SWIG doesn't emit a
        ctype typemap for primitives that need no C-side translation,
        so `Getattr(q, "tmap:ctype")` is NULL for them.  Using
        SwigType_type on the resolved type is the canonical way to
@@ -445,7 +447,7 @@ protected:
       String *r = NULL;
       if (tk == T_BOOL) {
         /* Strict: a JS number is NOT a bool, so overload dispatch lets
-           Slice(int,int) win over Slice(int, bool ind1) etc. */
+           f(int, int) win over f(int, bool) etc. */
         r = NewStringf("(typeof args[%d] === 'boolean')", pi);
       } else if (tk == T_INT  || tk == T_UINT
               || tk == T_SHORT || tk == T_USHORT
@@ -599,7 +601,7 @@ protected:
                            "   with a swig_type_info pointer) avoids hard\n"
                            "   dependence on the type-info table being\n"
                            "   populated for every wrapped class.  In\n"
-                           "   particular, std::vector<casadi_int> /\n"
+                           "   particular, std::vector<long long> /\n"
                            "   std::vector<double> wrap as JS classes but\n"
                            "   never appear as a pointer in SWIG wrappers,\n"
                            "   so SwigType_emit_type_table omits their\n"
@@ -624,7 +626,7 @@ protected:
           "  std::string _ty = _v.typeOf().as<std::string>();\n"
           "  /* Primitives never match a class probe -- matches the old\n"
           "     `arg.constructor.name === ClassName` semantics and keeps\n"
-          "     integer-arg overloads (e.g. MX(rows, cols)) from being\n"
+          "     integer-arg overloads (e.g. Foo(rows, cols)) from being\n"
           "     preempted by class probes that would fuzzy-accept scalars\n"
           "     via the typecheck's scalar coercion path. */\n"
           "  if (_ty == \"string\" || _ty == \"number\" || _ty == \"bigint\"\n"
@@ -951,30 +953,18 @@ protected:
             Printf(out, "      const a%d = %s;\n", s, vs);
             emitted = true;
           } else if (looks_numeric) {
-            /* BigInt-vs-Number choice: depends on what the WASM
-               EXPORT signature expects, not the C++ parm type.
-               64-bit integer (`long long`, `casadi_int`, `int64_t`,
-               `unsigned long long`) -> wasm i64 -> JS BigInt.
-               32-bit and smaller (`int`, `short`, `unsigned int`)
-               -> wasm i32 -> plain JS number.
-               Embind raises "Cannot convert BigInt to number" if we
-               feed a BigInt to an i32 export, and vice-versa for
-               passing a plain number to an i64 export.
-               Detect via `tmap:ctype` when available; else apply the
-               typename heuristic with PLAIN-INT detection (matches
-               "int" but not "long" / "long long" / "casadi_int").  */
-            String *ct = Getattr(q, "tmap:ctype");
-            const char *cts = ct ? Char(ct) : "";
-            bool is_bigint;
-            if (ct && Len(ct) > 0) {
-              is_bigint = (strstr(cts, "long") || strstr(cts, "casadi_int")
-                           || strstr(cts, "int64") || strstr(cts, "uint64"));
-            } else {
-              /* Order matters: check 64-bit markers FIRST; an "int"
-                 substring would also match plain "int", but "long" /
-                 "casadi_int" / "int64" override that. */
-              is_bigint = (strstr(cs, "long") || strstr(cs, "casadi_int")
-                           || strstr(cs, "int64") || strstr(cs, "uint64"));
+            /* BigInt-vs-Number follows the wasm export signature: a
+               64-bit integer (long long, or a typedef of it) is a wasm
+               i64, i.e. a JS BigInt; smaller ones are i32 numbers.
+               Embind rejects the other kind in either direction. */
+            bool is_bigint = false;
+            if (t) {
+              SwigType *bare = Copy(tres ? tres : t);
+              if (SwigType_isreference(bare)) SwigType_del_reference(bare);
+              if (SwigType_isqualifier(bare)) SwigType_del_qualifier(bare);
+              int tk = SwigType_type(bare);
+              is_bigint = (tk == T_LONGLONG || tk == T_ULONGLONG);
+              Delete(bare);
             }
             if (is_bigint) {
               Printf(out, "      const a%d = %sn;\n", s, vs);
@@ -986,26 +976,20 @@ protected:
             Printf(out, "      const a%d = %s;\n", s, vs);
             emitted = true;
           } else {
-            /* Empty-ctor defaults: `Dict()`, `MXVector()`, `DM()`, ...
-               Map to a JS literal that the call-site conversion path
-               can ingest:
-                 Dict / std::map<...>  -> {}   (auto-converts via
-                                                to_ptr<map> for wasm-js)
-                 vector<...>           -> []   (auto-converts via
-                                                __arr_to_vec)
-                 MX / SX / DM / Sparsity / ... -> `new <Cls>()` (no-arg
-                                                                 ctor)
-               Without this, the JS fallback `a<N> = undefined` then
-               `__unwrap(undefined)` returns null EM_VAL and the wasm
-               side's to_ptr rejects with "Failed to convert input N
-               to type '<T>'". */
+            /* Empty-ctor defaults `T()` (cs is typedef-resolved):
+                 std::map<...>    -> {}
+                 std::vector<...> -> []
+                 wrapped class    -> `new <Cls>()`
+               Without this, the JS fallback `a<N> = undefined` reaches
+               the wasm side as a null EM_VAL, which the conversion
+               rejects ("Failed to convert input N to type '<T>'"). */
             int vlen = (int)strlen(vs);
             if (vlen >= 2 && vs[vlen - 1] == ')' && vs[vlen - 2] == '(') {
               /* "<Type>()" -- empty ctor. */
-              if (strstr(cs, "std::map") || strstr(cs, "Dict")) {
+              if (strstr(cs, "std::map")) {
                 Printf(out, "      const a%d = {};\n", s);
                 emitted = true;
-              } else if (strstr(cs, "std::vector") || strstr(cs, "Vector")) {
+              } else if (strstr(cs, "std::vector")) {
                 Printf(out, "      const a%d = [];\n", s);
                 emitted = true;
               } else if (t) {
@@ -1087,8 +1071,7 @@ protected:
            value table.  The JS side must hand the value to
            `__swig_take_handle` first (via `__unwrap`).  This covers:
              - Registered wrapped classes  (xType ctype = EM_VAL)
-             - Dict, SpDict, MXDict, ...   (xType ctype = EM_VAL)
-             - Sparsity, MX, SX, DM, ...   (same)
+             - containers given an EM_VAL ctype by the interface
            For primitive ctypes (int, double, const char*, ...) the
            wasm ABI handles the value directly -- pass raw.
            __unwrap also tolerates null/undefined (returns 0), letting
@@ -1150,7 +1133,7 @@ protected:
 
   /* Is the SwigType a registered class (looking through cv/ref/ptr)?
      Used to auto-unwrap proxy instances at call sites: a parm of type
-     `const casadi::MX&` becomes `a0._ptr` in the JS dispatch.  Mirrors
+     `const ns::Foo&` becomes `a0._ptr` in the JS dispatch.  Mirrors
      the resolution logic in js_marshal_return. */
   /* Strip C++ qualifiers (`const`, `&`, `*`, whitespace) from a printed
      SwigType_str.  Returned String is a fresh allocation (caller deletes). */
@@ -1176,8 +1159,7 @@ protected:
     if (!cpp_to_js_class || !bare || Len(bare) == 0) return NULL;
     String *hit = (String *)Getattr(cpp_to_js_class, bare);
     if (hit) return hit;
-    /* Generic last-`::` strip (replaces former "casadi::"-only hardcoded
-       check).  Allows lookup of `ns::Sub::Foo` to fall back to `Foo`. */
+    /* Last-`::` strip: lookup of `ns::Sub::Foo` falls back to `Foo`. */
     const char *cs = Char(bare);
     int cn = Len(bare);
     const char *last = NULL;
@@ -1336,10 +1318,9 @@ protected:
   }
 
   /* C-side return declaration type.  Resolution order:
-       1. Explicit `ctype` typemap (covers primitives and casadi types).
+       1. Explicit `ctype` typemap (primitives and typemapped classes).
        2. Fall back to EM_VAL for class-shaped types (T_USER) so wrappers
-          for un-registered classes (e.g. OptiSol / OptiAdvanced, which
-          aren't registered via %casadi_typemaps) compile without
+          for classes without a ctype typemap compile without
           requiring a default ctor on the C++ class.
        3. Otherwise the raw C++ str (primitives that slipped through). */
   String *cpp_return_type(SwigType *rt) {
@@ -1379,7 +1360,7 @@ protected:
   //  TypeScript stubs: ports python.cxx's stub system (pickStub /
   //  resolveStub / stubWriteSignature / stubEmitFunction) and renders
   //  Python type expressions (read from `pystub_in` / `pystub_out`
-  //  typemap attributes that casadi.i already populates) as TypeScript
+  //  typemap attributes that the interface populates) as TypeScript
   //  type annotations.
   // ========================================================================
 
@@ -1387,8 +1368,9 @@ protected:
      TypeScript equivalent.  Used as the LAST-resort fallback when a
      node has no `pystub_*` attribute -- typical for member-variable
      getters, raw class methods without typemap doc strings, etc.
-     Handles primitives, std::string, std::vector<X>, std::map<K,V>;
-     strips `casadi::` namespace prefix; unknowns pass through. */
+     Handles primitives (typedefs of them too), std::string,
+     std::vector<X>, std::map<K,V>; drops the enclosing scope of other
+     qualified names; unknowns pass through. */
   String *cpp_to_ts(const String *cpp_in) {
     if (!cpp_in || Len(cpp_in) == 0) return NewString("any");
     const char *s = Char((String *)cpp_in);
@@ -1403,14 +1385,27 @@ protected:
       if (n > 6 && strncmp(s + n - 6, " const", 6) == 0) { n -= 6; continue; }
       break;
     }
-    /* `casadi::Foo` -> `Foo` only at the head -- nested casadi:: in
-       template args stays for now (we'll either match via std::vector
-       handling below or downgrade to `any`). */
-    if (n > 8 && strncmp(s, "casadi::", 8) == 0) { s += 8; n -= 8; }
     String *cpp = NewStringWithSize(s, n);
+    /* A wrapped class: its JS name. */
+    if (cpp_to_js_class) {
+      String *js = Getattr(cpp_to_js_class, cpp);
+      if (js) { Delete(cpp); return Copy(js); }
+    }
+    /* `ns::Foo` -> `Foo`, one namespace level, for names the interface
+       declares in its stubs.  Deeper scopes (`ns::Class::Enum`) and std::
+       names stay qualified: std containers are matched below, the rest
+       becomes `any`. */
+    if (Strncmp(cpp, "std::", 5) != 0) {
+      String *prefix = Swig_scopename_prefix(cpp);
+      if (prefix && !Strstr(prefix, "::")) {
+        String *last = Swig_scopename_last(cpp);
+        Delete(cpp); cpp = last;
+      }
+      Delete(prefix);
+    }
 
-    /* Primitives.  Note: casadi_int crosses the wasm boundary as i64
-       (BigInt in JS); test_mvp.cjs confirms `raw=bigint`. */
+    /* Primitives.  64-bit integers cross the wasm boundary as i64,
+       i.e. BigInt in JS. */
     if (Strcmp(cpp, "bool")        == 0) { Delete(cpp); return NewString("boolean"); }
     if (Strcmp(cpp, "int")         == 0) { Delete(cpp); return NewString("number");  }
     if (Strcmp(cpp, "double")      == 0) { Delete(cpp); return NewString("number");  }
@@ -1421,7 +1416,6 @@ protected:
     if (Strcmp(cpp, "unsigned long long") == 0) { Delete(cpp); return NewString("bigint"); }
     if (Strcmp(cpp, "unsigned int")       == 0) { Delete(cpp); return NewString("number"); }
     if (Strcmp(cpp, "unsigned")           == 0) { Delete(cpp); return NewString("number"); }
-    if (Strcmp(cpp, "casadi_int")  == 0) { Delete(cpp); return NewString("bigint");  }
     if (Strcmp(cpp, "size_t")      == 0) { Delete(cpp); return NewString("bigint");  }
     if (Strcmp(cpp, "std::string") == 0) { Delete(cpp); return NewString("string");  }
     if (Strcmp(cpp, "string")      == 0) { Delete(cpp); return NewString("string");  }
@@ -1494,6 +1488,20 @@ protected:
       return r;
     }
 
+    /* A typedef (chain) of a primitive, e.g. an integer typedef: the
+       primitive's TS type. */
+    {
+      SwigType *res = SwigType_typedef_resolve_all(cpp);
+      int tk = res ? SwigType_type(res) : T_USER;
+      if (res && Strcmp(res, cpp) != 0 && tk != T_USER && tk != T_STRING && tk != T_VOID) {
+        String *rs = SwigType_str(res, 0);
+        String *r = cpp_to_ts(rs);
+        Delete(rs); Delete(res); Delete(cpp);
+        return r;
+      }
+      if (res) Delete(res);
+    }
+
     /* Anything still carrying `::` or `<>` is a template instantiation
        or qualified name we don't have a clean TS mapping for -- emit
        `any` rather than invalid TS.  The user can refine via
@@ -1517,12 +1525,11 @@ protected:
      alone.  Mirrors python.cxx `resolveStub`.
 
      The alias set is built per call by draining `%insert` slots that
-     user .i files populate -- wasm_js.cxx itself stays casadi-
-     agnostic: it knows NOTHING about DM / SX / GenericType / etc.
-     casadi.i populates the alias tables via `%insert("ts_alias_in")`
+     user .i files populate -- this module knows no library's types.
+     The interface populates the alias tables via `%insert("ts_alias_in")`
      and `%insert("ts_alias_out")` lines of the form `NAME\n` (one
-     identifier per line).  See `%ts_alias_in` / `%ts_alias_out` macros
-     in casadi.i. */
+     identifier per line); see the `%ts_alias_in` / `%ts_alias_out`
+     macros in Lib/wasm_js/wasm_jsuserdir.swg. */
   Hash *ts_alias_in_set;
   Hash *ts_alias_out_set;
 
@@ -1598,15 +1605,14 @@ protected:
   }
 
   /* Pick a TypeScript type string for a parm.  Reads `tmap:in:tsstub_in`
-     directly -- casadi.i populates it via the `xTsStub` argument to
-     `%casadi_typemaps` / `%casadi_template`, pasted verbatim with no
-     translation layer (per user direction: drop py_to_ts).  Falls back
+     directly -- the interface sets it as a typemap attribute
+     (`tsstub_in=`), used verbatim with no translation layer.  Falls back
      to rendering the parm's C++ type through cpp_to_ts().
 
      For input positions, post-process the result through
      ts_apply_in_aliases() to widen bare class names to their `_X`
-     coercion unions (so callers can pass a number where DM is expected,
-     etc.) -- mirroring Python's _DM/_SX/_MX hand-authored unions in pyi. */
+     coercion unions (so callers can pass, say, a number where a matrix
+     class is expected) -- mirroring the hand-authored unions of .pyi stubs. */
   String *pick_ts_stub(Parm *pj, bool is_output) {
     const char *attr = is_output ? "tmap:in:tsstub_out" : "tmap:in:tsstub_in";
     String *raw = Getattr(pj, attr);
@@ -1682,7 +1688,7 @@ protected:
        attributes pick_ts_stub() reads.  Idempotent.  Also `argout` so
        we can detect output-by-reference parms and promote them into
        the return type (the `&OUTPUT` / `SWIG_OUTPUT` convention used
-       by Function::call etc.). */
+       by output-argument methods). */
     if (pj) {
       Swig_typemap_attach_parms("in", pj, 0);
       Swig_typemap_attach_parms("argout", pj, 0);
@@ -1710,7 +1716,7 @@ protected:
         /* Pure output (numinputs=0): contributes to return type only.
            Read tsstub_out from the parm's IN typemap (the &OUTPUT
            variant carries tsstub_out= on its `in` typemap, NOT the
-           `out` one, per casadi.i convention).  Fall back to ts_in
+           `out` one).  Fall back to ts_in
            if no out-form available. */
         String *resolved = pick_ts_stub(pj, true);
         Append(argout_ts, resolved);
@@ -1730,7 +1736,7 @@ protected:
             /* Suffix with `_` to avoid clashes with TypeScript reserved
                words / strict-mode keywords (var, function, new, class,
                default, etc.).  Cheap heuristic vs. a full keyword list:
-               only the names that actually appear in the casadi.i
+               only the names that actually appear in a wrapped
                C++ API need handling; rename them all uniformly with
                `_` suffix when matching. */
             if (Strcmp(pname, "var") == 0 || Strcmp(pname, "function") == 0 ||
@@ -1777,7 +1783,7 @@ protected:
       int n_argout = Len(argout_ts);
       /* Resolve the natural return type (or "void").  Run the result
          through ts_apply_aliases(is_output=true) so types whose runtime
-         marshaling unwraps to a JS primitive (e.g. GenericType)
+         marshaling unwraps to a JS primitive (e.g. a variant type)
          render as their `_<name>` union form on output too. */
       String *ret_ts = 0;
       if (!is_void) {
@@ -2083,7 +2089,7 @@ protected:
     String *out = NewString("");
 
     /* Wrap the entire body in an inner block so any non-trivially-init'd
-       local (std::vector / std::string / casadi::MX temps, the SwigValueWrapper
+       local (std::vector / std::string / class temps, the SwigValueWrapper
        `result`) is OUT of scope at the `fail:` label.  Without this wrap,
        C++ rejects the goto with "jump bypasses variable initialization". */
     Printf(out, "  {\n");
@@ -2192,7 +2198,7 @@ protected:
          standard SWIGTYPE-out lowering (`new T(result)`).  Works with
          SwigValueWrapper<T> result via its `operator T&()`.  We can't
          provide this via a `%typemap(out) SWIGTYPE` in wasm_js.swg
-         because SWIG resolves typedefs (casadi_int -> long long) before
+         because SWIG resolves typedefs (an integer typedef -> long long) before
          matching and SWIGTYPE would shadow registered primitive-typedef
          `(out)` typemaps. */
       SwigType *lt = SwigType_ltype(rt);
@@ -2247,7 +2253,7 @@ protected:
       int total = n_argouts + 1;
       Printf(out, "  void** _packed = (void**)malloc(%d * sizeof(void*));\n", total);
       /* Every slot is an EM_VAL, as js_marshal_outputs expects.  A
-         primitive return (bool -> int, casadi_int) is boxed: a 64-bit
+         primitive return (bool -> int, long long) is boxed: a 64-bit
          integer would not even fit the 32-bit pointer slot. */
       String *octype = cpp_return_type(rt);
       if (Cmp(octype, "EM_VAL") == 0) {
@@ -2292,8 +2298,7 @@ protected:
    output sits inside a well-formed `class SwigDirector_<C> : public <C>,
    public Swig::Director { ... };` block.  We don't override classDirectorMethod
    yet, so virtuals fall through to the base C++ impl (no JS-side dispatch).
-   This is enough to make builds compile when casadi.i has
-   `%feature("director")` lines. */
+   Director methods themselves are emitted by classDirectorMethod. */
 
 int WASM_JS::classDirectorInit(Node *n) {
   String *declaration = Swig_director_declaration(n);
@@ -2404,9 +2409,8 @@ int WASM_JS::classDirectorDefaultConstructor(Node *n) {
    and `directorout` (JS -> C++) families, matching matlab.cxx /
    python.cxx.  Adding a new supported type means writing a
    `%typemap(directorin)` / `%typemap(directorout)` in your `.i` file,
-   not patching this module.  Per-type bodies for the casadi value
-   types (DM, MX, SX, Sparsity, vector<DM>, ...) live in
-   casadi/swig/casadi.i; primitive bridges (bool, casadi_int,
+   not patching this module.  Bodies for an interface's own classes
+   live in its .i file; primitive bridges (bool, integers, double,
    std::string, void) live in Lib/wasm_js/wasm_js.swg.
 
    Wire format expected by the emitted glue:
@@ -2580,8 +2584,25 @@ int WASM_JS::classDirectorMethod(Node *n, Node *parent, String *super) {
     } else {
       Printv(w->code, ret_marshal, NIL);
     }
+    /* A C++ exception from the argument or result conversion: the
+       interface's director:except code (typemap or feature, $error =
+       the message) if it has one, else Swig::DirectorMethodException,
+       as python.cxx does. */
     Printf(w->code, "  } catch (const std::exception &__e) {\n");
-    Printf(w->code, "    throw casadi::CasadiException(std::string(\"JS director: \") + __e.what());\n");
+    String *exc = Swig_typemap_lookup("director:except", n, Swig_cresult_name(), 0);
+    if (!exc) {
+      exc = Getattr(n, "feature:director:except");
+      if (exc) exc = Copy(exc);
+    }
+    if (exc && Len(exc) > 0 && Strcmp(exc, "1") != 0) {
+      Replaceall(exc, "$error", "__e.what()");
+      Printf(w->code, "    %s\n", exc);
+    } else {
+      Printf(w->code,
+        "    Swig::DirectorMethodException::raise((std::string(\"in JS override of '%s': \") + __e.what()).c_str());\n",
+        name);
+    }
+    Delete(exc);
     Printf(w->code, "  }\n");
   }
   Printf(w->code, "}\n\n");
@@ -2617,7 +2638,7 @@ void WASM_JS::main(int argc, char *argv[]) {
       /* Expose a preprocessor symbol so .i files can %ifdef-gate
          %stub_* macros for backward compat with un-patched SWIG.
          Same name as the python target's -stubs uses (set by
-         python.cxx) so existing casadi.i guards work identically. */
+         python.cxx) so interface guards work for both targets. */
       Preprocessor_define("SWIG_STUBS_ENABLED", 0);
       Swig_mark_arg(i);
     }
@@ -2686,8 +2707,8 @@ int WASM_JS::top(Node *n) {
     Swig_register_filebyname("stubs_alias_out_table", f_alias_out);
     Swig_register_filebyname("stubs_preamble",        f_preamble);
     /* TS-side alias slots: identifier names rewritten to `_<name>` at
-       the corresponding stub-position by ts_apply_aliases().  Casadi-
-       side (or any other user .i) drives this via the
+       the corresponding stub-position by ts_apply_aliases().  The
+       interface drives this via the
        %ts_alias_in / %ts_alias_out macros in
        Lib/wasm_js/wasm_jsuserdir.swg. */
     String *f_ts_alias_in  = NewString("");
@@ -2889,10 +2910,9 @@ int WASM_JS::top(Node *n) {
     "    return Wrapped;\n"
     "  }\n\n");
 
-  /* Overload-dispatch type predicates.  Mirrors matlab's pattern: each
-     candidate overload AND's `casadi::to_ptr(argv[i], <expected>**)`
-     across all class-typed parms (skipping the actual conversion via
-     the null `m` arg).  Here in JS we encode the type check directly:
+  /* Overload-dispatch type predicates.  Like the typecheck pass of the
+     other backends' dispatchers, each candidate overload ANDs a type
+     check across all class-typed parms.  Here in JS we encode it directly:
      a class-typed parm accepts the wrapping JS proxy class or null;
      a vector-typed parm accepts a JS array (with elem-class check
      when non-empty) or the corresponding XVector proxy.  Empty arrays
@@ -2911,12 +2931,10 @@ int WASM_JS::top(Node *n) {
     "  }\n\n");
 
   /* JS-side multiple-inheritance shim.  SWIG picks one C++ base for the
-     `class D extends B` link, but casadi types like Matrix<SXElem> (=SX)
-     inherit several bases in C++ (MatrixCommon + GenericExpression +
-     GenericMatrix + Printable).  __mixin copies static methods and
+     `class D extends B` link, but a C++ class may have several bases.  __mixin copies static methods and
      prototype methods from the auxiliary bases onto D so users see a
-     unified interface -- e.g. `M.SX.sym(...)` works because GenSX's
-     static methods get mixed into SX. */
+     unified interface: statics of a template base are reachable from
+     the derived class. */
   Printf(f_js_pre,
     "  function __mixin(D, ...Bs) {\n"
     "    for (const B of Bs) {\n"
@@ -2937,9 +2955,9 @@ int WASM_JS::top(Node *n) {
 
   /* Pre-walk the AST to collect all class declarations into
      cpp_to_js_class.  Without this, js_marshal_return misses class
-     types that haven't been classHandler'd yet -- e.g. `static sym`
-     methods of GenericMatrix<Matrix<SXElem>> emit before
-     classHandler for Matrix<SXElem> (= SX) runs.  Pre-population
+     types that haven't been classHandler'd yet -- e.g. static methods
+     of a CRTP base `Base<Derived>` are emitted before classHandler for
+     `Derived` runs.  Pre-population
      fixes the ordering so any method's return type can be wrapped
      regardless of declaration order. */
   if (!cpp_to_js_class) cpp_to_js_class = NewHash();
@@ -2972,8 +2990,7 @@ int WASM_JS::top(Node *n) {
      "method is not a function" because args[0] is a plain {_ptr:N}
      object, not a class instance with prototype methods.
 
-     Currently only the leaf casadi value classes need this for the
-     supported directorin types (std::vector<DM> for Callback::eval). */
+     Needed for every class a directorin typemap hands to JS. */
   if (cpp_to_js_class) {
     Iterator cit = First(cpp_to_js_class);
     while (cit.key) {
@@ -3001,7 +3018,7 @@ int WASM_JS::top(Node *n) {
 
   /* Emit free-function dispatchers from global_overloads.  For each
      jsname with multiple overloads, pick at runtime by first-arg JS
-     class name (e.g. MXVector -> the MX overload).  Single-overload
+     class name (e.g. FooVector -> the Foo overload).  Single-overload
      names emit the body inline -- no dispatch overhead. */
   if (global_overloads) {
     Iterator it = First(global_overloads);
@@ -3127,8 +3144,7 @@ int WASM_JS::top(Node *n) {
     "};\n");
 
   /* Reverse lookup: JS class name -> swig_type_info*.  Used by
-     user-side trait specializations (e.g. casadi.i's
-     wasmjs_vector_descriptor<M>::get()) that need to pass a typed
+     user-side trait specializations that need to pass a typed
      descriptor to SWIG_NewPointerObj at template-instantiation sites
      where $descriptor(...) isn't available.  Linear scan; callers
      cache in a function-local static. */
@@ -3237,16 +3253,11 @@ int WASM_JS::top(Node *n) {
     "module.exports = async function create%s() {\n"
     "  /* Resolve .wasm / .data file lookups relative to THIS file rather\n"
     "     than process.cwd(), so the module is callable from any cwd.\n"
-    "     Critical for the MAIN_MODULE build where --preload-file plugins\n"
-    "     ship as a sibling .data file. */\n"
+    "     Needed when preloaded files ship as a sibling .data file. */\n"
     "  const M = await createWasm({\n"
     "    locateFile: (p, prefix) => __path.join(__dirname, p),\n"
     "  });\n"
-    "  /* Optional plugin registration entry point.  Defined when the\n"
-    "     module was linked with statically-bundled plugins.  Absent in\n"
-    "     the standard MAIN_MODULE build, which loads plugins via the\n"
-    "     dlopen path against preloaded SIDE_MODULE .so files. */\n"
-    "  if (typeof M._swig_wasm_load_plugins === 'function') M._swig_wasm_load_plugins();\n\n"
+    "\n"
     "%s"
     "%s"
     "  const __m = {\n"
@@ -3309,32 +3320,16 @@ int WASM_JS::classHandler(Node *n) {
 
   /* Register cname -> jsname so js_marshal_return can wrap class-typed
      returns as `new JsName(__PRIVATE_CTOR, ptr)`.  Without this, methods
-     returning casadi types would return raw void* pointers, forcing the
-     hand-rolled JS layer (the old mvp.js) -- which is what we're
-     replacing.
+     returning a wrapped class would return raw void* pointers.
 
      Register multiple variants so lookup matches different
      SwigType_str spacings.  SWIG sometimes formats template args with
      spaces around `<>` and sometimes without; keep both. */
   if (!cpp_to_js_class) cpp_to_js_class = NewHash();
-  Setattr(cpp_to_js_class, cname, class_jsname);
-  /* Also register without "casadi::" prefix, for returns whose
-     SwigType_str didn't expand the namespace. */
-  if (Len(cname) > 8 && strncmp(Char(cname), "casadi::", 8) == 0) {
-    String *bare = NewString(Char(cname) + 8);
-    Setattr(cpp_to_js_class, bare, class_jsname);
-    Delete(bare);
-  }
-  /* And the SwigType_namestr form (camel-cased, no spaces around <>). */
+  register_class_name(cname, class_jsname, 0);
+  /* And the SwigType_namestr form (no spaces around <>). */
   String *nstr = SwigType_namestr(t);
-  if (nstr && Strcmp(nstr, cname) != 0) {
-    Setattr(cpp_to_js_class, nstr, class_jsname);
-    if (Len(nstr) > 8 && strncmp(Char(nstr), "casadi::", 8) == 0) {
-      String *bare = NewString(Char(nstr) + 8);
-      Setattr(cpp_to_js_class, bare, class_jsname);
-      Delete(bare);
-    }
-  }
+  if (nstr && Strcmp(nstr, cname) != 0) register_class_name(nstr, class_jsname, 0);
   if (nstr) Delete(nstr);
 
   class_cpp_section = NewString("");
@@ -3361,17 +3356,15 @@ int WASM_JS::classHandler(Node *n) {
   if (stubs) {
     /* Wrap collected member stubs with `export class Name { ... }`.
        TypeScript only supports single inheritance, but the C++ side
-       often has multiple bases (e.g. MX : public GenericExpressionCommon,
-       public GenericMatrix<MX>).  SWIG's `bases` list mirrors C++
-       declaration order, which would make MX extend
-       GenericExpressionCommon -- losing access to `GenMX::sym` and
+       often has multiple bases (e.g. Foo : public Common,
+       public Base<Foo>).  SWIG's `bases` list mirrors C++
+       declaration order, which would make Foo extend
+       Common -- losing access to `Base<Foo>`'s methods and
        other typed statics.  Pick the most informative base:
 
-         1. A base named `Gen<ClassName>` (the GenericMatrix<> template
-            instantiation, where typed static `sym(...)` lives).
-         2. Failing that, the first base whose class body has any
-            members beyond the default ctors.
-         3. Failing that, the first base in declaration order.
+         1. A CRTP base -- a template instantiated with this class,
+            `Base<Foo>` -- whose statics are typed for Foo.
+         2. Failing that, the first base in declaration order.
 
        For instance-method members of *other* bases, emit a follow-up
        `interface <Name> extends <OtherBases...>` so TypeScript's
@@ -3384,12 +3377,15 @@ int WASM_JS::classHandler(Node *n) {
     if (bases && Len(bases) > 0) {
       Node *primary = 0;
       List *secondary = NewList();
-      String *gen_target = NewStringf("Gen%s", class_jsname);
-      /* Pass 1: prefer Gen<ClassName>. */
-      for (int bi = 0; bi < Len(bases); ++bi) {
+      /* Pass 1: prefer a CRTP base. */
+      SwigType *self_name = Getattr(n, "name");
+      for (int bi = 0; bi < Len(bases) && !primary; ++bi) {
         Node *b = Getitem(bases, bi);
-        String *bn = Getattr(b, "sym:name");
-        if (bn && Strcmp(bn, gen_target) == 0) { primary = b; break; }
+        SwigType *bt = Getattr(b, "name");
+        if (!bt || !self_name || !SwigType_istemplate(bt)) continue;
+        String *targs = SwigType_templateargs(bt);
+        if (targs && Strstr(targs, self_name)) primary = b;
+        Delete(targs);
       }
       /* Pass 2: first base in declaration order. */
       if (!primary) primary = Getitem(bases, 0);
@@ -3398,7 +3394,6 @@ int WASM_JS::classHandler(Node *n) {
         Node *b = Getitem(bases, bi);
         if (b != primary) Append(secondary, b);
       }
-      Delete(gen_target);
 
       String *bjsname = Getattr(primary, "sym:name");
       if (bjsname) Printf(base_clause_ts, " extends %s", bjsname);
@@ -3419,10 +3414,10 @@ int WASM_JS::classHandler(Node *n) {
       Delete(secondary);
     }
     /* Emit each class in callable+newable form so the d.ts matches
-       the casadi.js runtime, which wraps every class export in
+       the generated runtime, which wraps every class export in
          `new Proxy(C, { apply(t, _self, a) { return Reflect.construct(t, a); }})`
-       so `M.DM(x)` works just like `new M.DM(x)`.  Plain
-       `export class DM` renders as new-only and breaks JS test code
+       so `M.Foo(x)` works just like `new M.Foo(x)`.  Plain
+       `export class Foo` renders as new-only and breaks JS test code
        (and Python-port idioms) that omit `new`.
 
        Emission per class <Name>:
@@ -3482,9 +3477,8 @@ int WASM_JS::classHandler(Node *n) {
      needs SOMEONE in the parent chain to set `this._ptr`; without an
      explicit constructor here, JS provides an implicit
      `constructor(...args) {}` that swallows the args silently and
-     `this._ptr` stays undefined.  Affects classes like SerializerBase
-     -- subclasses StringSerializer / StringDeserializer would then
-     have undefined `_ptr` and every method call would fail
+     `this._ptr` stays undefined.  Subclasses of an abstract base would
+     then have undefined `_ptr` and every method call would fail
      `self conversion failed`. */
   if (Len(ctor_overloads) == 0) {
     String *cmangle = mangle(cname);
@@ -3536,7 +3530,7 @@ int WASM_JS::classHandler(Node *n) {
         cmangle);
     }
     /* Phase 4.3: director subclass detection.  If a JS user subclasses
-       a director-marked class (e.g. `class MyCB extends Callback`), we
+       a director-marked class (e.g. `class MyCB extends Base`), we
        construct a SwigDirector_<C> on the C++ side and pass `this` JS
        proxy down as an EM_VAL.  When new.target === <C> (no subclass),
        fall through to the normal ctor dispatch below. */
@@ -3630,8 +3624,8 @@ int WASM_JS::classHandler(Node *n) {
   }
 
   /* Emit member-method dispatchers (same shape as static; without
-     `static` keyword).  Lets Sparsity.row() (no arg, returns
-     vector) and Sparsity.row(k) (k-th entry) coexist via
+     `static` keyword).  Lets Foo.row() (no arg, returns
+     vector) and Foo.row(k) (k-th entry) coexist via
      args.length dispatch. */
   if (member_overloads) {
     String *member_js = NewString("");
@@ -3659,10 +3653,9 @@ int WASM_JS::classHandler(Node *n) {
             Delete(guard); Delete(qn);
           } else {
             /* Multi-overload: same type-discriminating dispatch as the
-               static-method block below.  Without it, SerializerBase.pack
-               (which has DM/MX/SX/Sparsity overloads at arity 1) picks
-               first-wins-per-arity and `ss.pack(M.DM(5))` fails because
-               the Sparsity overload was emitted first. */
+               static-method block below.  Without it, a method with several
+               one-argument overloads picks first-wins-per-arity and
+               fails for arguments of the other overloads. */
             Printf(member_js, "    %s(...args) {\n", jsname);
             Printf(member_js, "      switch (args.length) {\n");
             Hash *byArity = NewHash();
@@ -3898,7 +3891,7 @@ int WASM_JS::classHandler(Node *n) {
     cmangle, cmangle, class_jsname, base_clause, class_js_body);
 
   // Phase 3.1: set the SWIG type tag on the prototype.  The tag matches
-  // the C++-side `swig_type_info::name` (e.g. `_p_casadi__MX`).  Used by
+  // the C++-side `swig_type_info::name` (e.g. `_p_ns__Foo`).  Used by
   // SWIG_WASMJS_ConvertPtr to validate type identity against the
   // expected `swig_type_info::cast` chain.
   {
@@ -3927,9 +3920,8 @@ int WASM_JS::classHandler(Node *n) {
   }
 
   // Multi-inheritance shim: pull non-first bases' static + prototype
-  // methods into this class.  Effect for casadi: `SX.sym()` works
-  // because GenericMatrix<Matrix<SXElem>> (= GenSX) is one of SX's C++
-  // bases and `static sym` lives there.  Skips bases[0] (already linked
+  // methods into this class, so statics and methods of any C++ base are
+  // reachable from the derived class.  Skips bases[0] (already linked
   // via `extends`) and any base whose JS name we can't resolve.
   if (bases && Len(bases) > 1) {
     String *mixin_args = NewString("");
@@ -3951,15 +3943,15 @@ int WASM_JS::classHandler(Node *n) {
   Delete(base_clause);
 
   /* Export the class as a Proxy so users get Python-style factory call
-     syntax: `M.MX(2)` is equivalent to `new M.MX(2)`.  The Proxy's
+     syntax: `M.Foo(2)` is equivalent to `new M.Foo(2)`.  The Proxy's
      `apply` trap forwards to `Reflect.construct(target, args)`; the
-     default `construct` trap leaves `new M.MX(...)` working unchanged.
+     default `construct` trap leaves `new M.Foo(...)` working unchanged.
      instanceof / static-method access pass through transparently. */
   if (Getattr(n, "feature:wasmjs:index")) {
-    /* Matrix class: wrap every constructed instance in the element-index
+    /* Indexed class: wrap every constructed instance in the element-index
        Proxy (__mkIndex), for both `M.X(..)` (apply) and `new M.X(..)`
-       (construct).  __mkIndex / __INDEX_HANDLER come from casadi.i's
-       %insert("js"); see %feature("wasmjs:index"). */
+       (construct).  The interface defines __mkIndex in its %insert("js")
+       code; see %feature("wasmjs:index"). */
     if (!indexed_classes) indexed_classes = NewHash();
     Setattr(indexed_classes, class_jsname, "1");
     Printf(f_js_module,
@@ -3988,11 +3980,9 @@ int WASM_JS::constructorHandler(Node *n) {
   ParmList *p = Getattr(n, "parms");
 
   /* Don't skip the implicit copy-ctor.  Phase 3.4: the JS dispatcher
-     needs a real MX(const MX&) wrapper so that `new M.MX(other_mx)`
-     routes through `swig_can_MX(args[0])` to the copy overload.  The
-     previous heuristic (skip when `arity == 1 && parm type mentions
-     own class name`) made `new M.MX(MX)` fall through to MX(double)
-     and corrupt. */
+     needs a real Foo(const Foo&) wrapper so that `new M.Foo(other)`
+     routes through `swig_can_Foo(args[0])` to the copy overload,
+     not to another one-argument overload. */
   bool skip = false;
 
   if (!skip) {
@@ -4025,7 +4015,7 @@ int WASM_JS::constructorHandler(Node *n) {
     register_export(Char(swig_name));
 
     /* One dispatch entry per JS arity: the full one plus a phantom per
-       defaulted suffix (`new Sparsity()` for `Sparsity(casadi_int=0)`).
+       defaulted suffix (`new Foo()` for `Foo(int n=0)`).
        Same machinery as functions and methods: build_arg_check
        discriminates (classes, dicts and other containers via their
        probes, primitives via typeof) and emit_js_body marshals (jsin /
@@ -4048,8 +4038,8 @@ int WASM_JS::constructorHandler(Node *n) {
         if (pi >= trunc) break;
         /* No JS-side coercion (jstypecheck / jsarg) in a one-argument
            constructor: coercing a value into a class calls that class's
-           constructor, which may coerce back -- DM(const SX&) and
-           SX(const DM&) recursed forever on a plain array.  Such values
+           constructor, which may coerce back -- A(const B&) and
+           B(const A&) would recurse forever.  Such values
            belong to the other one-argument overloads.  Coercing an
            argument of a longer constructor ends in a one-argument one. */
         bool coerce = trunc != 1;
@@ -4365,8 +4355,8 @@ int WASM_JS::staticmemberfunctionHandler(Node *n) {
      JS body emission is deferred to the end of classHandler; TS stub
      emission stays here because f_stubs_class_body is only the
      active receiver during Language::classHandler's child walk.
-     Build per-arity entries so e.g. MX.sym("x") dispatches to a
-     1-arg wrapper that fills in C++ defaults (nrow=1, ncol=1). */
+     Build per-arity entries so e.g. Foo.make("x") dispatches to a
+     1-arg wrapper that fills in the C++ defaults. */
   /* Discover default values: SWIG sets `value` on parms with defaults
      under compactdefaultargs (the C++ default expression as a
      string).  Build a defaults block per truncation point. */
@@ -4433,8 +4423,8 @@ int WASM_JS::staticmemberfunctionHandler(Node *n) {
 
     /* Per-arg type-discriminator string -- used by the static-method
        dispatcher emitter (in classHandler) to route same-arity
-       overloads (e.g. Function::deserialize takes std::istream& or
-       const char* or DeserializingStream&; all arity-1, all in
+       overloads (e.g. a static taking std::istream& or const char*
+       or a stream class; all arity-1, all in
        static_overloads's same list).  Without this we hit the
        first-wins-per-arity dispatcher trap. */
     {
@@ -4489,7 +4479,7 @@ int WASM_JS::globalfunctionHandler(Node *n) {
   if (!global_overload_counts) global_overload_counts = NewHash();
   int idx = next_index(global_overload_counts, fname);
   // C export symbol must be a valid C identifier. For free functions in
-  // a namespace (e.g. "casadi::complement"), mangle :: -> _.
+  // a namespace (e.g. "ns::complement"), mangle :: -> _.
   String *fmangle = mangle(fname);
   String *swig_name = NewStringf("swig_%s_%d", fmangle, idx);
 
@@ -4628,8 +4618,8 @@ int WASM_JS::enumvalueDeclaration(Node *n) {
   String *swig_name = NewStringf("swig_enum_%s_%s", emangle, vname);
   /* The JS integer width for enum values is regulated by the interface
      file (.i) via %feature("wasmjs:enum_int_type"), so projects can keep
-     enums consistent with their own integer typedef (e.g. casadi_int ->
-     emitted as i64 -> JS bigint).  Defaults to plain int (-> JS number). */
+     enums consistent with their own integer typedef (e.g. a 64-bit index
+     type -> i64 -> JS bigint).  Defaults to plain int (-> JS number). */
   String *etype = Getattr(n, "feature:wasmjs:enum_int_type");
   if (!etype || Len(etype) == 0) etype = NewString("int");
   Printf(f_cpp_wrappers,

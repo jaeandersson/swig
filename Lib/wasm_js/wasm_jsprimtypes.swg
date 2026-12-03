@@ -80,15 +80,13 @@ template <class T> SWIGINTERN int SWIG_WASMJS_AsNumber(void* p, T* val) {
   return SWIG_OK;
 }
 
+/* A 64-bit integer is always a BigInt, as where it crosses the wasm ABI
+   directly (i64); narrower types are numbers. */
 template <class T> SWIGINTERN EM_VAL SWIG_WASMJS_FromNumber(T value) {
   if (std::numeric_limits<T>::is_integer && std::numeric_limits<T>::digits > 53) {
-    if (std::numeric_limits<T>::is_signed) {
-      long long v = static_cast<long long>(value);
-      if (v > 9007199254740992LL || v < -9007199254740992LL) return emscripten::val(v).release_ownership();
-    } else {
-      unsigned long long v = static_cast<unsigned long long>(value);
-      if (v > 9007199254740992ULL) return emscripten::val(v).release_ownership();
-    }
+    if (std::numeric_limits<T>::is_signed)
+      return emscripten::val(static_cast<long long>(value)).release_ownership();
+    return emscripten::val(static_cast<unsigned long long>(value)).release_ownership();
   }
   return emscripten::val(static_cast<double>(value)).release_ownership();
 }

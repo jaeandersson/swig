@@ -120,9 +120,9 @@ SWIGRUNTIMEINLINE bool SWIG_WASMJS_IsWrapped(const emscripten::val& v) {
    `type`, ALSO invoke the cast-chain converter to apply C++
    inheritance offset adjustment.  Without this, multi-inheritance
    hierarchies where an intermediate base is non-polymorphic produce
-   wrong-offset pointers (e.g. `casadi::Function*` inside a
-   `SwigDirector_Callback` lives at +8 because Callback's vptr is at
-   offset 0 but Function has no virtuals).  Standard SWIG targets
+   wrong-offset pointers (e.g. a non-polymorphic `Base*` inside a
+   `SwigDirector_Derived` lives at +8 because Derived's vptr is at
+   offset 0 but Base has no virtuals).  Standard SWIG targets
    (python, matlab) call cast->converter for the same reason; the
    wasm-js target skipped it pre-Phase-4.3 because no director paths
    exercised it.
@@ -158,7 +158,7 @@ SWIG_WASMJS_ConvertPtrAndOwn(EM_VAL obj, void **pptr, swig_type_info *type,
         /* Cast required.  Walk `type->cast` looking for an entry whose
            `type->name` matches the proxy's tag.  When found, invoke
            the converter -- the C++ cast helper that applies inheritance
-           offsets (e.g. `(Function*)(Callback*)x` for Callback->Function).
+           offsets (e.g. `(Base*)(Derived*)x` for Derived->Base).
 
            Important: SWIG cast_info arrays are TERMINATED by a sentinel
            `{0, 0, 0, 0}` and entries are visited via POINTER ARITHMETIC
@@ -196,7 +196,7 @@ SWIG_WASMJS_ConvertPtr(EM_VAL obj, void **pptr, swig_type_info *type, int flags)
 
 /* Wrap a raw C++ pointer in a fully-typed JS proxy instance.
    When `type->clientdata` is non-null (set by SWIG_WASMJS_init_cast_chains
-   to the JS class name, e.g. "MX"), call back into JS via
+   to the JS class name, e.g. "Foo"), call back into JS via
    `M.__wrap_<JsName>(ptr, owns)` -- which does
    `new JsName(__PRIVATE_CTOR, ptr, owns)` -- to produce a real proxy
    with `_swig_type` on the prototype.  Mirrors matlabrun.swg::
@@ -264,8 +264,7 @@ EMSCRIPTEN_BINDINGS(swig_wasmjs_runtime) {
 }
 
 /* SWIG_ErrorType + SWIG_DirOutFail: dependencies of `%dirout_fail`, which
-   the standard directorin/directorout typemap bodies (see casadi.i's
-   `%casadi_input_typemaps` / `%casadi_output_typemaps`) expand to.
+   the standard directorin/directorout typemap bodies expand to.
    Matches the body matlab/python use, just with our own DirectorTypeMismatchException
    declared in `Lib/wasm_js/director.swg`.  We define these in the runtime
    header (rather than %include-ing `<typemaps/swigtypemaps.swg>`) so the
