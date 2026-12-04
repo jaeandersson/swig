@@ -538,6 +538,18 @@ public static class SwigRT {
       if (kind != STR) throw Mismatch(v, t);
       return Str(v);
     }
+    // A class derived from List<T> or Dictionary<K, V> (as a csouttype may name) is filled as its base
+    System.Type filled = DerivedCollectionBase(t);
+    if (filled != null) {
+      object src = FromRV(v, filled);
+      object r = System.Activator.CreateInstance(t);
+      if (r is System.Collections.IDictionary rd) {
+        foreach (System.Collections.DictionaryEntry e in (System.Collections.IDictionary)src) rd[e.Key] = e.Value;
+      } else {
+        foreach (object e in (System.Collections.IList)src) ((System.Collections.IList)r).Add(e);
+      }
+      return r;
+    }
     if (typeof(SwigObject).IsAssignableFrom(t)) {
       SwigObject o = AdoptPtr(v, t);
       if (o == null) throw Mismatch(v, t);
@@ -597,6 +609,16 @@ public static class SwigRT {
       }
     }
     throw Mismatch(v, t);
+  }
+
+  static System.Type DerivedCollectionBase(System.Type t) {
+    if (t.IsGenericType || t.IsAbstract || !t.IsClass) return null;
+    for (System.Type b = t.BaseType; b != null; b = b.BaseType) {
+      if (!b.IsGenericType) continue;
+      System.Type g = b.GetGenericTypeDefinition();
+      if (g == typeof(System.Collections.Generic.Dictionary<,>) || g == typeof(System.Collections.Generic.List<>)) return b;
+    }
+    return null;
   }
 
   static object NumAs(double x, System.Type t, System.IntPtr v) {
