@@ -1001,7 +1001,20 @@ int DOTNET::classDirectorMethod(Node *n, Node *parent, String *super) {
       Printf(w->code, "Swig::UpcallGuard swig_guard(swig_get_self());\n");
       Printf(w->code, "SwigRV *swig_upres = Swig::upcall(swig_get_self(), \"%s\", %d, swig_argv);\n", symname ? symname : name, idx);
       Printf(w->code, "if (swig_upres->kind == SWIG_RV_BASE) {\ndelete swig_upres;\n%s}\n", base_code);
-      Printf(w->code, "if (swig_upres->kind == SWIG_RV_ERR) {\nstd::string swig_msg = swig_upres->str;\ndelete swig_upres;\nthrow Swig::DirectorMethodException(swig_msg);\n}\n");
+      /* %feature("director:cancel"): C++ to run when the override was cancelled (threw
+	 OperationCanceledException), e.g. to throw the library's own interruption exception;
+	 $message is the C# message. Otherwise, as any exception: Swig::DirectorMethodException */
+      String *cancel = Getattr(n, "feature:director:cancel");
+      Printf(w->code, "if (swig_upres->kind == SWIG_RV_ERR) {\nstd::string swig_msg = swig_upres->str;\n");
+      if (cancel && Len(cancel)) {
+	String *code = Copy(cancel);
+	Replaceall(code, "$message", "swig_msg");
+	Printf(w->code, "bool swig_cancelled = swig_upres->cancelled;\ndelete swig_upres;\nif (swig_cancelled) {\n%s\n}\n", code);
+	Delete(code);
+      } else {
+	Printf(w->code, "delete swig_upres;\n");
+      }
+      Printf(w->code, "throw Swig::DirectorMethodException(swig_msg);\n}\n");
       Printf(w->code, "try {\n%s", out_code);
       if (!is_void) {
 	/* A result that does not convert names the override, what it returned and the C# type expected */

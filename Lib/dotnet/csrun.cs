@@ -78,7 +78,7 @@ public static class SwigRT {
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_bool(long rows, long cols, byte[] data);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_str(byte[] s, System.UIntPtr n);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_base();
-  [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_err(byte[] s, System.UIntPtr n);
+  [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_err(byte[] s, System.UIntPtr n, int cancelled);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_list(System.UIntPtr n);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern void swig_rv_list_set(System.IntPtr l, System.UIntPtr i, System.IntPtr item);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_dict();
@@ -656,9 +656,9 @@ public static class SwigRT {
 
   static void DirectorDrop(System.IntPtr ctx) { System.Runtime.InteropServices.GCHandle.FromIntPtr(ctx).Free(); }
 
-  static System.IntPtr NewErr(string msg) {
+  static System.IntPtr NewErr(string msg, bool cancelled = false) {
     byte[] b = Utf8(msg);
-    return swig_rv_new_err(b, (System.UIntPtr)b.Length);
+    return swig_rv_new_err(b, (System.UIntPtr)b.Length, cancelled ? 1 : 0);
   }
 
   /// <summary>The override of a director method by runtime type, or null to run the C++ implementation</summary>
@@ -710,7 +710,9 @@ public static class SwigRT {
       } catch {
         msg = "(message unavailable)";
       }
-      return NewErr("C# " + method + "() threw " + e.GetType().Name + ": " + msg);
+      // A cancellation (OperationCanceledException, as from CancellationToken.ThrowIfCancellationRequested)
+      // runs %feature("director:cancel") in C++, if given
+      return NewErr("C# " + method + "() threw " + e.GetType().Name + ": " + msg, e is System.OperationCanceledException);
     }
   }
 

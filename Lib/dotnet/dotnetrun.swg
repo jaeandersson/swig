@@ -85,6 +85,8 @@ struct SwigRV {
   bool sparse;
   /* A numeric column made from a C++ sequence: a list even with one entry */
   bool seq;
+  /* SWIG_RV_ERR: the C# override was cancelled (threw OperationCanceledException) */
+  bool cancelled;
   std::vector<long long> colind, row;
   /* SWIG_RV_STR */
   std::string str;
@@ -99,7 +101,7 @@ struct SwigRV {
   void *ctx;
   swig_rv_invoke_t invoke;
   swig_rv_drop_t drop;
-  SwigRV() : kind(SWIG_RV_NIL), elem(SWIG_RV_F64), rows(0), cols(0), sparse(false), seq(false),
+  SwigRV() : kind(SWIG_RV_NIL), elem(SWIG_RV_F64), rows(0), cols(0), sparse(false), seq(false), cancelled(false),
              ptr(0), type(0), own(0), ctx(0), invoke(0), drop(0) {}
   ~SwigRV() {
     for (size_t i = 0; i < items.size(); ++i) delete items[i];
