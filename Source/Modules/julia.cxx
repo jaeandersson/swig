@@ -1466,8 +1466,8 @@ public:
           size_t dl = Len(dv);
           if (Strcmp(dv, "true") == 0 || Strcmp(dv, "false") == 0) Printv(jdv, dv, NIL);
           else if (dl >= 2 && dc[0] == '"' && dc[dl-1] == '"') Printv(jdv, dv, NIL);
-          else if (dl >= 2 && dc[dl-2] == '(' && dc[dl-1] == ')') {
-            /* default-constructed value, e.g. T(), std::vector<E>(), Dict():
+          else if ((dl >= 2 && dc[dl-2] == '(' && dc[dl-1] == ')') || Strcmp(dv, "{}") == 0) {
+            /* default-constructed value, e.g. T(), std::vector<E>(), Dict() or {}:
                opaque-ptr class/container args (passed as `.ptr`, see below)
                get the wrapped default ctor; by-value (jl_value_t*) containers
                get an empty Julia literal matching their jlparam annotation. */
