@@ -5064,6 +5064,10 @@ public:
 
     if (!ignored_method) {
       Printf(w->code, "}\n");
+      /* Guest mode: the local references the upcall makes (arguments, result, temporaries of the
+	 typemaps) are freed when it returns, not when the outermost native method does */
+      if (guest_flag)
+	Printf(w->code, "Swig::JavaGuestLocalFrame swig_local_frame(jenv);\n");
       Printf(w->code, "swigjobj = swig_get_self(jenv);\n");
       Printf(w->code, "if (swigjobj && jenv->IsSameObject(swigjobj, NULL) == JNI_FALSE) {\n");
     }
@@ -5382,8 +5386,14 @@ public:
 
       /* Terminate wrapper code */
       Printf(w->code, "} else {\n");
-      Printf(w->code, "SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, \"null upcall object in %s::%s \");\n",
-	     SwigType_namestr(c_classname), SwigType_namestr(name));
+      if (guest_flag) {
+	/* Guest mode: an error for C++ rather than a default result with a pending Java exception */
+	Printf(w->code, "throw Swig::JavaGuestError(SWIG_NullReferenceError, \"%s::%s: the Java object has been garbage collected (keep a reference to it while C++ uses it)\");\n",
+	       SwigType_namestr(c_classname), SwigType_namestr(name));
+      } else {
+	Printf(w->code, "SWIG_JavaThrowException(jenv, SWIG_JavaNullPointerException, \"null upcall object in %s::%s \");\n",
+	       SwigType_namestr(c_classname), SwigType_namestr(name));
+      }
       Printf(w->code, "}\n");
 
       Printf(w->code, "if (swigjobj) jenv->DeleteLocalRef(swigjobj);\n");

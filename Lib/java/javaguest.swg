@@ -53,6 +53,17 @@ namespace Swig {
   };
   /* A Java exception is pending and must reach the caller unchanged */
   class JavaGuestPending {};
+  /* Local references made in a scope (a director upcall: arguments, result, temporaries) are
+     freed when it ends; otherwise they pile up until the outermost native method returns */
+  class JavaGuestLocalFrame {
+    JNIEnv *jenv_;
+    bool pushed_;
+  public:
+    explicit JavaGuestLocalFrame(JNIEnv *jenv) : jenv_(jenv), pushed_(jenv && jenv->PushLocalFrame(16) == 0) {}
+    ~JavaGuestLocalFrame() {
+      if (pushed_) jenv_->PopLocalFrame(0);
+    }
+  };
 }
 
 SWIGRUNTIME JavaVM *&SWIG_JavaGuestVM() {
