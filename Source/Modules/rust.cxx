@@ -1835,7 +1835,10 @@ int RUST::classHandler(Node *n) {
   }
   /* Dicts keep moved values, or clones of referenced ones; a class that cannot be cloned
      is kept as a copy of its nearest copyable ancestor, as C++ slices it into a by-value base */
-  Printf(f_rs_classes, "impl rt::DictValue for %s {\n    fn into_boxed(self) -> Box<dyn rt::ToRV> {\n        Box::new(self)\n    }\n}\n\n", rname);
+  /* A director object is not moved in: its Rust implementation would go with the Dict while
+     C++ still calls it */
+  if (!Swig_directorclass(n))
+    Printf(f_rs_classes, "impl rt::DictValue for %s {\n    fn into_boxed(self) -> Box<dyn rt::ToRV> {\n        Box::new(self)\n    }\n}\n\n", rname);
   if (class_traits[n].find("impl Clone for") != std::string::npos)
     Printf(f_rs_classes, "impl rt::DictRef for %s {\n    fn boxed(&self) -> Box<dyn rt::ToRV> {\n        Box::new(self.clone())\n    }\n}\n\n", rname);
   else if (copyable_base)
