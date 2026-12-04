@@ -1,4 +1,4 @@
-// std::map <-> Julia AbstractDict (returned as a Dict{Any,Any})
+// std::map <-> Julia AbstractDict or NamedTuple (returned as a Dict{Any,Any})
 
 %include <std_common.i>
 %include <juliacontainer.swg>
@@ -16,20 +16,23 @@
       }
     };
 
+    // An AbstractDict, or a NamedTuple: (a = 1, b = 2) reads as Dict(:a => 1, :b => 2)
     inline bool julia_is_dict(jl_value_t* obj) {
       jl_value_t* adt = jl_get_global(jl_base_module, jl_symbol("AbstractDict"));
-      return adt && jl_isa(obj, adt);
+      if (adt && jl_isa(obj, adt)) return true;
+      jl_value_t* nt = jl_get_global(jl_core_module, jl_symbol("NamedTuple"));
+      return nt && jl_isa(obj, nt);
     }
 
     template <class K, class T, class C, class A>
     struct traits_asptr<std::map<K, T, C, A> > {
       typedef std::map<K, T, C, A> map_type;
 
-      // Every key and value of a Julia dict (m==0: check only)
+      // Every key and value of a Julia dict (m==0: check only); a Symbol key converts as its name
       static bool fill(jl_value_t* obj, map_type* m) {
-        jl_value_t *keys = 0, *k = 0, *v = 0;
+        jl_value_t *keys = 0, *k = 0, *kc = 0, *v = 0;
         bool ok = true;
-        JL_GC_PUSH3(&keys, &k, &v);
+        JL_GC_PUSH4(&keys, &k, &kc, &v);
         try {
           keys = jl_call1(jl_get_function(jl_base_module, "keys"), obj);
           if (keys) keys = jl_call1(jl_get_function(jl_base_module, "collect"), keys);
@@ -37,8 +40,9 @@
           size_t n = ok ? swig_jl_array_len(keys) : 0;
           for (size_t i = 0; ok && i < n; ++i) {
             k = swig_jl_aref(keys, i);
+            kc = jl_is_symbol(k) ? jl_cstr_to_string(jl_symbol_name((jl_sym_t*)k)) : k;
             K key;
-            if (!SWIG_IsOK(swig::asval(k, m ? &key : (K*)0))) {
+            if (!SWIG_IsOK(swig::asval(kc, m ? &key : (K*)0))) {
               ok = false;
               break;
             }

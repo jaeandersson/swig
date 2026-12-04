@@ -301,10 +301,11 @@ static jl_value_t* swig_jl_make_tuple2(jl_value_t* a, jl_value_t* b) {
   "$1 = jl_isa($input, (jl_value_t*)jl_abstractstring_type);"
 %typemap(typecheck, precedence=SWIG_TYPECHECK_SWIGOBJECT) jl_value_t * "$1 = 1;"
 
-/* A raw Julia object crosses untouched (cf. PyObject* in the Python module) */
+/* A raw Julia object crosses untouched (cf. PyObject* in the Python module);
+   a null one returns as nothing (a null Any would reach Julia as an undefined value) */
 %typemap(ctype)   jl_value_t * "jl_value_t*"
 %typemap(in)      jl_value_t * %{ $1 = $input; %}
-%typemap(out)     jl_value_t * %{ $result = $1; %}
+%typemap(out)     jl_value_t * %{ $result = $1 ? $1 : jl_nothing; %}
 %typemap(jltype)  jl_value_t * "Any"
 %typemap(jlparam) jl_value_t * "Any"
 %typemap(jlout)   jl_value_t * "_check($call)"
