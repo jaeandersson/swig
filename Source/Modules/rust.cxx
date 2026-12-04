@@ -118,6 +118,9 @@ private:
   long long enum_next;
   std::set<std::string> joins;
   std::string fail_type;
+  /* Wrapped classes derived (directly or not) from a class, by Rust name */
+  std::map<Node *, std::vector<std::string> > derived_classes;
+  void collectDerived(Node *n);
 
   /* One overload as seen from Rust */
   struct Overload {
@@ -236,6 +239,9 @@ int RUST::top(Node *n) {
 
   Swig_banner(f_begin);
   Printf(f_runtime, "\n\n#ifndef SWIGRUST\n#define SWIGRUST\n#endif\n\n");
+
+  /* Derived classes are known before any base is wrapped: a base parameter accepts them */
+  collectDerived(n);
 
   Language::top(n);
 
@@ -1268,13 +1274,40 @@ std::vector<std::string> RUST::rsAccept(SwigType *t) {
     }
     if (acc.empty()) {
       Node *cls = classLookup(b);
-      if (cls && Len(Getattr(cls, "sym:name")) && !GetFlag(cls, "feature:ignore")) acc.push_back(Char(Getattr(cls, "sym:name")));
+      if (cls && Len(Getattr(cls, "sym:name")) && !GetFlag(cls, "feature:ignore")) {
+	acc.push_back(Char(Getattr(cls, "sym:name")));
+	/* As in C++, a derived object binds to a base reference or pointer */
+	std::map<Node *, std::vector<std::string> >::iterator d = derived_classes.find(cls);
+	if (d != derived_classes.end()) acc.insert(acc.end(), d->second.begin(), d->second.end());
+      }
     }
     Delete(r);
   }
   Delete(tm);
   Delete(b);
   return acc;
+}
+
+/* Records each wrapped class under all its ancestors */
+void RUST::collectDerived(Node *n) {
+  for (Node *c = firstChild(n); c; c = nextSibling(c)) {
+    /* Imported declarations and template definitions get no proxy */
+    if (Cmp(nodeType(c), "import") == 0 || Cmp(nodeType(c), "template") == 0) continue;
+    if (Cmp(nodeType(c), "class") == 0 && Len(Getattr(c, "sym:name")) && !GetFlag(c, "feature:ignore")) {
+      std::vector<Node *> q(1, c);
+      std::set<Node *> seen(q.begin(), q.end());
+      for (size_t i = 0; i < q.size(); ++i) {
+	List *bases = Getattr(q[i], "bases");
+	for (int b = 0; bases && b < Len(bases); ++b) {
+	  Node *base = Getitem(bases, b);
+	  if (!seen.insert(base).second) continue;
+	  q.push_back(base);
+	  derived_classes[base].push_back(Char(Getattr(c, "sym:name")));
+	}
+      }
+    }
+    collectDerived(c);
+  }
 }
 
 /* Marker trait implemented by the kinds in acc */
@@ -1781,6 +1814,7 @@ int RUST::classHandler(Node *n) {
   Printf(f_rs_classes, "%s", class_traits[n].c_str());
   if (Swig_directorclass(n)) emitDirectorTrait(n, rname);
   /* Upcasts: a copy as each copyable ancestor */
+  String *copyable_base = 0;
   {
     std::vector<Node *> q(1, n);
     std::set<Node *> seen(q.begin(), q.end());
@@ -1794,14 +1828,19 @@ int RUST::classHandler(Node *n) {
 	String *bname = rustIdent(Getattr(base, "sym:name"));
 	Printf(f_rs_classes, "impl From<&%s> for %s {\n    fn from(x: &%s) -> %s {\n        rt::out1(rt::call_or_panic(ffi::swigrs_new_%s, vec![rt::ToRV::to_rv(x)], 1))\n    }\n}\n\n",
 	       rname, bname, rname, bname, Getattr(base, "sym:name"));
+	if (!copyable_base) copyable_base = Copy(bname);
 	Delete(bname);
       }
     }
   }
-  /* Dicts keep moved values, or clones of referenced ones */
+  /* Dicts keep moved values, or clones of referenced ones; a class that cannot be cloned
+     is kept as a copy of its nearest copyable ancestor, as C++ slices it into a by-value base */
   Printf(f_rs_classes, "impl rt::DictValue for %s {\n    fn into_boxed(self) -> Box<dyn rt::ToRV> {\n        Box::new(self)\n    }\n}\n\n", rname);
   if (class_traits[n].find("impl Clone for") != std::string::npos)
     Printf(f_rs_classes, "impl rt::DictRef for %s {\n    fn boxed(&self) -> Box<dyn rt::ToRV> {\n        Box::new(self.clone())\n    }\n}\n\n", rname);
+  else if (copyable_base)
+    Printf(f_rs_classes, "impl rt::DictRef for %s {\n    fn boxed(&self) -> Box<dyn rt::ToRV> {\n        Box::new(%s::from(self))\n    }\n}\n\n", rname, copyable_base);
+  Delete(copyable_base);
   Printf(f_rs_classes, "impl rt::ToRV for %s {\n", rname);
   Printf(f_rs_classes, "    fn to_rv(&self) -> rt::RV {\n");
   Printf(f_rs_classes, "        self.h.to_rv()\n");
