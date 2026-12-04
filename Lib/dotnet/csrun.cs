@@ -408,6 +408,35 @@ public static class SwigRT {
     return r;
   }
 
+  /// <summary>Dense column-major values of an integer or bool numeric value, exactly (no double in between)</summary>
+  static long[] DenseI64(System.IntPtr v) {
+    long rows = swig_rv_rows(v), cols = swig_rv_cols(v), numel = rows * cols;
+    long[] r = new long[numel];
+    if (swig_rv_is_sparse(v) != 0) {
+      long nnz = (long)(ulong)swig_rv_nnz(v);
+      long[] colind = new long[cols + 1], row = new long[nnz], nz = new long[nnz];
+      System.Runtime.InteropServices.Marshal.Copy(swig_rv_colind(v), colind, 0, (int)(cols + 1));
+      if (nnz > 0) {
+        System.Runtime.InteropServices.Marshal.Copy(swig_rv_row(v), row, 0, (int)nnz);
+        System.Runtime.InteropServices.Marshal.Copy(swig_rv_i64_data(v), nz, 0, (int)nnz);
+      }
+      for (long c = 0; c < cols; ++c) for (long k = colind[c]; k < colind[c + 1]; ++k) r[row[k] + c * rows] = nz[k];
+    } else if (numel > 0) {
+      System.Runtime.InteropServices.Marshal.Copy(swig_rv_i64_data(v), r, 0, (int)numel);
+    }
+    return r;
+  }
+
+  /// <summary>An entry of an integer or bool numeric value as t (object: long or bool)</summary>
+  static object IntAs(long x, System.Type t, System.IntPtr v) {
+    bool b = swig_rv_elem(v) == BOOL;
+    if (t == typeof(long) || t == typeof(object) && !b) return x;
+    if (t == typeof(bool) || t == typeof(object)) return x != 0;
+    if (t == typeof(int)) return checked((int)x);
+    if (t == typeof(double)) return (double)x;
+    throw Mismatch(v, t);
+  }
+
   static double[] Nonzeros(System.IntPtr v, long n, bool f64) {
     double[] r = new double[n];
     if (n == 0) return r;
@@ -532,7 +561,9 @@ public static class SwigRT {
       if (g == typeof(System.Collections.Generic.List<>) || g == typeof(System.Collections.Generic.IList<>)
           || g == typeof(System.Collections.Generic.IReadOnlyList<>) || g == typeof(System.Collections.Generic.IEnumerable<>)) {
         var list = (System.Collections.IList)System.Activator.CreateInstance(typeof(System.Collections.Generic.List<>).MakeGenericType(a[0]));
-        if (kind == NUM) {
+        if (kind == NUM && swig_rv_elem(v) != F64) {
+          foreach (long x in DenseI64(v)) list.Add(IntAs(x, a[0], v));
+        } else if (kind == NUM) {
           foreach (double x in DenseF64(v, out _, out _)) list.Add(NumAs(x, a[0], v));
         } else if (kind == LIST) {
           foreach (object x in ListItems(v, a[0])) list.Add(x);
@@ -553,6 +584,10 @@ public static class SwigRT {
         if (kind == LIST && (ulong)swig_rv_len(v) == 2) {
           object x = FromRV(swig_rv_item(v, (System.UIntPtr)0), a[0]), y = FromRV(swig_rv_item(v, (System.UIntPtr)1), a[1]);
           return System.Activator.CreateInstance(t, x, y);
+        }
+        if (kind == NUM && swig_rv_rows(v) * swig_rv_cols(v) == 2 && swig_rv_elem(v) != F64) {
+          long[] d = DenseI64(v);
+          return System.Activator.CreateInstance(t, IntAs(d[0], a[0], v), IntAs(d[1], a[1], v));
         }
         if (kind == NUM && swig_rv_rows(v) * swig_rv_cols(v) == 2) {
           double[] d = DenseF64(v, out _, out _);
@@ -585,14 +620,18 @@ public static class SwigRT {
       case NIL: return null;
       case NUM: {
         int elem = swig_rv_elem(v);
-        double[] d = DenseF64(v, out long nr, out long nc);
         bool seq = swig_rv_is_seq(v) != 0;
-        if (!seq && nr == 1 && nc == 1 && swig_rv_is_sparse(v) == 0) return NumAs(d[0], typeof(object), v);
-        if (nc == 1) {
-          if (elem == F64) return d;
-          if (elem == I64) return System.Array.ConvertAll(d, x => (long)x);
-          return System.Array.ConvertAll(d, x => x != 0);
+        bool scalar = !seq && swig_rv_rows(v) == 1 && swig_rv_cols(v) == 1 && swig_rv_is_sparse(v) == 0;
+        if (elem != F64 && (scalar || swig_rv_cols(v) == 1)) {
+          // Integers exactly (no double in between): long, long[], bool, bool[]
+          long[] li = DenseI64(v);
+          if (scalar) return IntAs(li[0], typeof(object), v);
+          if (elem == I64) return li;
+          return System.Array.ConvertAll(li, x => x != 0);
         }
+        double[] d = DenseF64(v, out long nr, out long nc);
+        if (scalar) return NumAs(d[0], typeof(object), v);
+        if (nc == 1) return d;
         double[,] m = new double[nr, nc];
         for (long j = 0; j < nc; ++j) for (long i = 0; i < nr; ++i) m[i, j] = d[i + j * nr];
         return m;
