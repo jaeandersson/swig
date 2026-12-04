@@ -5436,7 +5436,32 @@ public:
   void directorExceptHandler(Node *n, ParmList *throw_parm_list, Wrapper *w) {
 
     String *directorexcept = Getattr(n, "feature:director:except");
-    if (!directorexcept) {
+    if (!directorexcept && guest_flag) {
+      /* Guest mode: the C++ exception says which override threw what ("Java eval() threw
+	 java.lang.IllegalStateException: ..."), and the Java exception becomes the cause of the
+	 exception the caller of the wrapper receives. %feature("director:cancel"): C++ to run
+	 when the override was cancelled (threw java.util.concurrent.CancellationException or
+	 InterruptedException), e.g. to throw the library's own interruption exception; $message
+	 is the Java message */
+      directorexcept = NewString("");
+      Printf(directorexcept, "jthrowable $error = jenv->ExceptionOccurred();\n");
+      Printf(directorexcept, "if ($error) {");
+      Printf(directorexcept, "$directorthrowshandlers\n");
+      String *cancel = Getattr(n, "feature:director:cancel");
+      if (cancel && Len(cancel)) {
+	String *code = Copy(cancel);
+	Replaceall(code, "$message", "swig_msg");
+	Printf(directorexcept, "  if (SWIG_JavaGuestIsCancellation(jenv, $error)) {\n");
+	if (Strstr(cancel, "$message"))
+	  Printf(directorexcept, "    std::string swig_msg = SWIG_JavaGuestThrowableMessage(jenv, $error);\n");
+	Printf(directorexcept, "    jenv->ExceptionClear();\n");
+	Printf(directorexcept, "    %s\n", code);
+	Printf(directorexcept, "  }\n");
+	Delete(code);
+      }
+      Printf(directorexcept, "  throw Swig::DirectorException(SWIG_JavaGuestDirectorError(jenv, $error, \"$symname\").c_str());\n");
+      Printf(directorexcept, "}\n");
+    } else if (!directorexcept) {
       directorexcept = NewString("");
       Printf(directorexcept, "jthrowable $error = jenv->ExceptionOccurred();\n");
       Printf(directorexcept, "if ($error) {");

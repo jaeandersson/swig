@@ -32,6 +32,7 @@
 
 %insert(runtime) %{
 #include <string>
+#include <cstring>
 #include <stdexcept>
 
 /* Java class for C++ exceptions (slash-separated binary name) */
@@ -86,6 +87,108 @@ SWIGRUNTIME void SWIG_JavaGuestCheck(JNIEnv *jenv) {
 #define SWIG_JAVA_GUEST_CLOSED -100
 
 SWIGRUNTIME jobject SWIG_JavaGuestNewString(const std::string &s);
+SWIGRUNTIME std::string SWIG_JavaGuestString(jobject obj);
+
+/* The Java exception an overriding method threw, kept (global reference) with the message of the
+   C++ exception it became, to be the cause of the exception the caller of the wrapper receives
+   (trivially destructible thread_locals: MinGW runs thread_local destructors on freed storage) */
+static thread_local jobject SWIG_JavaGuestCause = 0;
+static thread_local char *SWIG_JavaGuestCauseMsg = 0;
+
+SWIGRUNTIME void SWIG_JavaGuestDropCause(JNIEnv *jenv) {
+  if (SWIG_JavaGuestCause) jenv->DeleteGlobalRef(SWIG_JavaGuestCause);
+  delete[] SWIG_JavaGuestCauseMsg;
+  SWIG_JavaGuestCause = 0;
+  SWIG_JavaGuestCauseMsg = 0;
+}
+
+SWIGRUNTIME void SWIG_JavaGuestSetCause(JNIEnv *jenv, jthrowable throwable, const std::string &msg) {
+  SWIG_JavaGuestDropCause(jenv);
+  SWIG_JavaGuestCause = jenv->NewGlobalRef(throwable);
+  SWIG_JavaGuestCauseMsg = new char[msg.size() + 1];
+  msg.copy(SWIG_JavaGuestCauseMsg, msg.size());
+  SWIG_JavaGuestCauseMsg[msg.size()] = 0;
+}
+
+/* Local reference to the kept exception if msg mentions it (the C++ exception carried it up), else 0 */
+SWIGRUNTIME jthrowable SWIG_JavaGuestTakeCause(JNIEnv *jenv, const char *msg) {
+  if (!SWIG_JavaGuestCause) return 0;
+  jthrowable r = 0;
+  if (msg && std::strstr(msg, SWIG_JavaGuestCauseMsg))
+    r = static_cast<jthrowable>(jenv->NewLocalRef(SWIG_JavaGuestCause));
+  SWIG_JavaGuestDropCause(jenv);
+  return r;
+}
+
+/* Throwable.toString(): the class name, then the message if any */
+SWIGRUNTIME std::string SWIG_JavaGuestThrowableString(JNIEnv *jenv, jthrowable throwable) {
+  std::string r = "unknown Java exception";
+  jclass oc = jenv->FindClass("java/lang/Object");
+  jmethodID ts = oc ? jenv->GetMethodID(oc, "toString", "()Ljava/lang/String;") : 0;
+  jobject s = ts ? jenv->CallObjectMethod(throwable, ts) : 0;
+  if (jenv->ExceptionCheck()) {
+    jenv->ExceptionClear();
+    s = 0;
+  }
+  if (s) {
+    try {
+      r = SWIG_JavaGuestString(s);
+    } catch (...) {
+      jenv->ExceptionClear();
+    }
+    jenv->DeleteLocalRef(s);
+  }
+  if (oc) jenv->DeleteLocalRef(oc);
+  return r;
+}
+
+/* An overriding method threw throwable (pending): clears it and returns the message of the C++
+   exception that replaces it, "Java <method>() threw <class>: <message>"; the throwable is kept as
+   the cause of the exception the caller receives */
+SWIGRUNTIME std::string SWIG_JavaGuestDirectorError(JNIEnv *jenv, jthrowable throwable, const char *method) {
+  jenv->ExceptionClear();
+  std::string msg = std::string("Java ") + method + "() threw " + SWIG_JavaGuestThrowableString(jenv, throwable);
+  SWIG_JavaGuestSetCause(jenv, throwable, msg);
+  return msg;
+}
+
+/* A cancellation: java.util.concurrent.CancellationException or InterruptedException */
+SWIGRUNTIME bool SWIG_JavaGuestIsCancellation(JNIEnv *jenv, jthrowable throwable) {
+  const char *names[] = {"java/util/concurrent/CancellationException", "java/lang/InterruptedException"};
+  for (int i = 0; i < 2; ++i) {
+    jclass c = jenv->FindClass(names[i]);
+    if (!c) {
+      jenv->ExceptionClear();
+      continue;
+    }
+    bool r = jenv->IsInstanceOf(throwable, c) != JNI_FALSE;
+    jenv->DeleteLocalRef(c);
+    if (r) return true;
+  }
+  return false;
+}
+
+/* Throwable.getMessage(), empty if null */
+SWIGRUNTIME std::string SWIG_JavaGuestThrowableMessage(JNIEnv *jenv, jthrowable throwable) {
+  std::string r;
+  jclass tc = jenv->FindClass("java/lang/Throwable");
+  jmethodID gm = tc ? jenv->GetMethodID(tc, "getMessage", "()Ljava/lang/String;") : 0;
+  jobject s = gm ? jenv->CallObjectMethod(throwable, gm) : 0;
+  if (jenv->ExceptionCheck()) {
+    jenv->ExceptionClear();
+    s = 0;
+  }
+  if (s) {
+    try {
+      r = SWIG_JavaGuestString(s);
+    } catch (...) {
+      jenv->ExceptionClear();
+    }
+    jenv->DeleteLocalRef(s);
+  }
+  if (tc) jenv->DeleteLocalRef(tc);
+  return r;
+}
 
 SWIGRUNTIME void SWIG_JavaGuestThrow(JNIEnv *jenv, int code, const char *msg) {
   if (jenv->ExceptionCheck()) return;
@@ -110,6 +213,15 @@ SWIGRUNTIME void SWIG_JavaGuestThrow(JNIEnv *jenv, int code, const char *msg) {
       jobject t = jenv->NewObject(cls, ctor, s);
       jenv->DeleteLocalRef(s);
       if (t && !jenv->ExceptionCheck()) {
+        // The exception an overriding method threw on the way, as the cause
+        jthrowable cause = SWIG_JavaGuestTakeCause(jenv, msg);
+        if (cause) {
+          jmethodID ic = jenv->GetMethodID(cls, "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;");
+          jobject r = ic ? jenv->CallObjectMethod(t, ic, cause) : 0;
+          if (r) jenv->DeleteLocalRef(r);
+          jenv->ExceptionClear();
+          jenv->DeleteLocalRef(cause);
+        }
         jenv->Throw(static_cast<jthrowable>(t));
         jenv->DeleteLocalRef(t);
         return;
