@@ -5337,7 +5337,22 @@ public:
 	  addThrows(n, "tmap:directorout", n);
 	  Replaceall(tm, "$input", jresult_str);
 	  Replaceall(tm, "$result", result_str);
-	  Printf(w->code, "%s\n", tm);
+	  if (guest_flag && Cmp(c_ret_type, "jobject") == 0) {
+	    /* Guest mode: a result that does not convert names the override, what it returned and
+	       the Java type expected, e.g. "Java eval() returned ArrayList[null], expected List<DM>" */
+	    String *expected = Swig_typemap_lookup("jstype", n, "", 0);
+	    expected = expected ? Copy(expected) : SwigType_str(returntype, 0);
+	    substituteClassname(returntype, expected);
+	    Replaceall(expected, "java.util.", "");
+	    Replaceall(expected, "java.lang.", "");
+	    Replaceall(expected, "\\", "\\\\");
+	    Replaceall(expected, "\"", "\\\"");
+	    Printf(w->code, "try {\n%s\n} catch (Swig::JavaGuestError &swig_e) {\n", tm);
+	    Printf(w->code, "throw Swig::JavaGuestError(swig_e.code, \"Java $symname() returned \" + SWIG_JavaGuestDescribe(jresult) + \", expected %s\");\n}\n", expected);
+	    Delete(expected);
+	  } else {
+	    Printf(w->code, "%s\n", tm);
+	  }
 	} else {
 	  Swig_warning(WARN_TYPEMAP_DIRECTOROUT_UNDEF, input_file, line_number,
 		       "Unable to use return type %s used in %s::%s (skipping director method)\n", 

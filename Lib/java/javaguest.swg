@@ -599,6 +599,46 @@ SWIGRUNTIME jobject SWIG_JavaGuestNewEntry(jobject key, jobject value) {
 SWIGRUNTIME void SWIG_JavaGuestRelease(jobject obj) {
   if (obj) SWIG_JavaGuestEnvChecked()->DeleteLocalRef(obj);
 }
+
+/* Short description of a value for error messages: null, or the simple class name, with the
+   elements of a List or Object[] (e.g. ArrayList[DM, null]) */
+SWIGRUNTIME std::string SWIG_JavaGuestDescribe(jobject obj, bool elements = true) {
+  if (!obj) return "null";
+  JNIEnv *jenv = SWIG_JavaGuestEnvChecked();
+  std::string r = "?";
+  jclass oc = jenv->GetObjectClass(obj);
+  jclass cc = jenv->FindClass("java/lang/Class");
+  jmethodID sn = cc ? jenv->GetMethodID(cc, "getSimpleName", "()Ljava/lang/String;") : 0;
+  jmethodID gn = cc ? jenv->GetMethodID(cc, "getName", "()Ljava/lang/String;") : 0;
+  jobject s = sn ? jenv->CallObjectMethod(oc, sn) : 0;
+  if (s && jenv->GetStringLength(static_cast<jstring>(s)) == 0) {
+    jenv->DeleteLocalRef(s);
+    s = gn ? jenv->CallObjectMethod(oc, gn) : 0;
+  }
+  if (jenv->ExceptionCheck()) {
+    jenv->ExceptionClear();
+    s = 0;
+  }
+  if (s) {
+    r = SWIG_JavaGuestString(s);
+    jenv->DeleteLocalRef(s);
+  }
+  if (cc) jenv->DeleteLocalRef(cc);
+  jenv->DeleteLocalRef(oc);
+  if (elements && SWIG_JavaGuestIsSequence(obj)) {
+    jint n = SWIG_JavaGuestSequenceSize(obj);
+    std::string items;
+    for (jint i = 0; i < n && i < 4; ++i) {
+      jobject e = SWIG_JavaGuestSequenceGet(obj, i);
+      items += (i ? ", " : "") + SWIG_JavaGuestDescribe(e, false);
+      SWIG_JavaGuestRelease(e);
+    }
+    if (n > 4) items += ", ...";
+    if (r.size() > 2 && r.substr(r.size() - 2) == "[]") r.resize(r.size() - 2);
+    r += "[" + items + "]";
+  }
+  return r;
+}
 %}
 
 /* Primitive SWIG_AsVal / SWIG_From on boxed values: only Boolean is a bool,
