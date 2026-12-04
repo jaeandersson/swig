@@ -4,8 +4,9 @@
  * Typemap library for the -dotnet target (UTL based, values cross as SwigRV*).
  *
  * The C# surface is shaped by two typemaps on the bare C++ type:
- *   cstype     -- C# type of a parameter (and of a return, unless csout is set)
- *   cstype:out -- C# type of a return value, when it differs from the parameter
+ *   cstype     -- C# type of a parameter (and of a return, unless csouttype is set)
+ *   csouttype  -- C# type of a return value, when it differs from the parameter
+ *   cstype on several parameters -- C# type of a group consumed by a multi-argument "in" typemap
  * Containers (std::vector, std::map<std::string,...>, std::pair) and wrapped
  * classes are mapped by the module itself.  "object" accepts anything.
  * ----------------------------------------------------------------------------- */

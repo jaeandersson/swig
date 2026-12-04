@@ -3,6 +3,8 @@
 // proxy lifetime, director upcalls).  Spliced into the generated .cs inside
 // the module namespace; SwigNative.Lib names the wrapper library and
 // SwigProxies.Register() the proxy factories, both generated.
+// Borrowed buffers (Memory<double> over C++ storage) use unsafe code: compile
+// the generated .cs with AllowUnsafeBlocks.
 // -----------------------------------------------------------------------------
 
 /// <summary>Error raised by a wrapped C++ call</summary>
@@ -53,7 +55,7 @@ public abstract class SwigObject : System.IDisposable {
 
 /// <summary>Runtime of the generated bindings; not part of the public API</summary>
 public static class SwigRT {
-  internal const int NIL = 0, NUM = 1, STR = 2, LIST = 3, DICT = 4, PTR = 5, FUN = 6, BASE = 7, ERR = 8;
+  internal const int NIL = 0, NUM = 1, STR = 2, LIST = 3, DICT = 4, PTR = 5, FUN = 6, BASE = 7, ERR = 8, BUF = 9;
   internal const int F64 = 0, I64 = 1, BOOL = 2;
 
   [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
@@ -81,6 +83,7 @@ public static class SwigRT {
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern void swig_rv_list_set(System.IntPtr l, System.UIntPtr i, System.IntPtr item);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_dict();
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern void swig_rv_dict_push(System.IntPtr d, byte[] key, System.UIntPtr n, System.IntPtr item);
+  [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_f64_buffer(System.IntPtr p, long n);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_ptr(System.IntPtr ptr, System.IntPtr type, int own);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern System.IntPtr swig_rv_new_fun(System.IntPtr ctx, InvokeFn invoke, DropFn drop);
   [System.Runtime.InteropServices.DllImport(L, CallingConvention = C)] static extern int swig_rv_kind(System.IntPtr v);
@@ -311,6 +314,8 @@ public static class SwigRT {
       case sbyte _: case byte _: case short _: case ushort _: case int _: case uint _: case long _:
         return swig_rv_new_i64(1, 1, new[] { System.Convert.ToInt64(o) });
       case ulong x: return swig_rv_new_i64(1, 1, new[] { (long)x });
+      case System.Memory<double> m: return BufferRV(m);
+      case System.ReadOnlyMemory<double> m: return BufferRV(m);
       case double[] a: return swig_rv_new_f64(a.Length, 1, a);
       case float[] a: return swig_rv_new_f64(a.Length, 1, System.Array.ConvertAll(a, x => (double)x));
       case long[] a: return swig_rv_new_i64(a.Length, 1, a);
@@ -347,6 +352,14 @@ public static class SwigRT {
       }
     }
     throw new System.ArgumentException("cannot pass a " + o.GetType().FullName + " to C++");
+  }
+
+  // Only storage C++ lent out (a buffer argument of an override) goes back, without a copy
+  static System.IntPtr BufferRV(System.ReadOnlyMemory<double> m) {
+    if (m.IsEmpty) return swig_rv_new_nil();
+    if (!System.Runtime.InteropServices.MemoryMarshal.TryGetMemoryManager(m, out NativeBuffer nb, out int start, out int length))
+      throw new System.ArgumentException("only a buffer received from C++ can be passed to C++ as a buffer");
+    return swig_rv_new_f64_buffer(nb.Ptr + start * sizeof(double), length);
   }
 
   static R[] ColMajor<T, R>(T[,] m, System.Func<T, R> f) {
@@ -462,6 +475,7 @@ public static class SwigRT {
       case LIST: return "list";
       case DICT: return "dict";
       case PTR: return System.Runtime.InteropServices.Marshal.PtrToStringUTF8(swig_rv_type_name(v));
+      case BUF: return "buffer(" + swig_rv_rows(v) + ")";
     }
     return "function";
   }
@@ -471,6 +485,11 @@ public static class SwigRT {
     if (t == typeof(void)) return null;
     int kind = swig_rv_kind(v);
     if (t == typeof(object)) return Generic(v);
+    if (t == typeof(System.Memory<double>) || t == typeof(System.ReadOnlyMemory<double>)) {
+      if (kind != NIL && kind != BUF) throw Mismatch(v, t);
+      System.Memory<double> m = kind == NIL ? System.Memory<double>.Empty : BufferMemory(v);
+      return t == typeof(System.Memory<double>) ? (object)m : (System.ReadOnlyMemory<double>)m;
+    }
     if (kind == NIL && !t.IsValueType) return null;
     if (t == typeof(double)) {
       if (!IsScalar(v) || swig_rv_elem(v) == BOOL) throw Mismatch(v, t);
@@ -587,8 +606,29 @@ public static class SwigRT {
         return d;
       }
       case PTR: return AdoptPtr(v, typeof(SwigObject));
+      case BUF: return BufferMemory(v);
     }
     return null;
+  }
+
+  static System.Memory<double> BufferMemory(System.IntPtr v) {
+    long n = swig_rv_rows(v);
+    if (n > int.MaxValue) throw new System.OverflowException("buffer of " + n + " entries");
+    return new NativeBuffer(swig_rv_ptr(v), (int)n).Memory;
+  }
+
+  /// <summary>Memory&lt;double&gt; over storage C++ lends out for the duration of a call (no copy)</summary>
+  sealed class NativeBuffer : System.Buffers.MemoryManager<double> {
+    internal readonly System.IntPtr Ptr;
+    readonly int length;
+    internal NativeBuffer(System.IntPtr ptr, int length) { Ptr = ptr; this.length = length; }
+    public override System.Span<double> GetSpan() { unsafe { return new System.Span<double>((void*)Ptr, length); } }
+    public override System.Buffers.MemoryHandle Pin(int elementIndex = 0) {
+      if (elementIndex < 0 || elementIndex > length) throw new System.ArgumentOutOfRangeException(nameof(elementIndex));
+      unsafe { return new System.Buffers.MemoryHandle((double*)Ptr + elementIndex); }
+    }
+    public override void Unpin() {}
+    protected override void Dispose(bool disposing) {}
   }
 
   // ---- directors: C++ virtual methods call C# overrides ----

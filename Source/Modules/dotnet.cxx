@@ -1198,7 +1198,11 @@ bool DOTNET::overloadInfo(Node *n, Overload &o) {
   int idx = 0;
   /* An override receives what C++ passes and indexes it (arg[0]), as in Python */
   overridable_params = cur_kind == CK_MEMBER && is_member_director(n);
-  for (Parm *p = l; p; p = nextSibling(p)) {
+  /* A multi-argument "in" typemap makes a group of C++ parameters one C# parameter, typed by the
+     multi-argument "cstype" typemap of the same group */
+  Swig_typemap_attach_parms("cstype", l, 0);
+  for (Parm *p = l, *pnext = 0; p; p = pnext) {
+    pnext = Getattr(p, "tmap:in") ? Getattr(p, "tmap:in:next") : nextSibling(p);
     if (skip_self) {
       skip_self = false;
       continue;
@@ -1213,7 +1217,9 @@ bool DOTNET::overloadInfo(Node *n, Overload &o) {
       o.outs.push_back(r);
     }
     if (checkAttribute(p, "tmap:in:numinputs", "0")) continue;
-    std::string a = csType(Getattr(p, "type"), false);
+    String *group_cstype = Getattr(p, "tmap:cstype");
+    bool group = group_cstype && pnext != nextSibling(p) && Getattr(p, "tmap:cstype:next") == pnext;
+    std::string a = group ? std::string(Char(group_cstype)) : csType(Getattr(p, "type"), false);
     if (a.empty()) {
       fail_type = Char(SwigType_str(Getattr(p, "type"), 0));
       overridable_params = false;

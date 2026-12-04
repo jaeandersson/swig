@@ -68,7 +68,7 @@ SWIGRUNTIME int SWIG_check_num_args(const char *func_name, int num_args, int max
 #define SWIG_fail goto fail
 
 /* Value kinds and numeric element types */
-enum { SWIG_RV_NIL = 0, SWIG_RV_NUM = 1, SWIG_RV_STR = 2, SWIG_RV_LIST = 3, SWIG_RV_DICT = 4, SWIG_RV_PTR = 5, SWIG_RV_FUN = 6, SWIG_RV_BASE = 7, SWIG_RV_ERR = 8 };
+enum { SWIG_RV_NIL = 0, SWIG_RV_NUM = 1, SWIG_RV_STR = 2, SWIG_RV_LIST = 3, SWIG_RV_DICT = 4, SWIG_RV_PTR = 5, SWIG_RV_FUN = 6, SWIG_RV_BASE = 7, SWIG_RV_ERR = 8, SWIG_RV_BUF = 9 };
 enum { SWIG_RV_F64 = 0, SWIG_RV_I64 = 1, SWIG_RV_BOOL = 2 };
 
 /* Host callable: invoke(ctx, argc, argv) returns a new value or 0 on error; drop(ctx) releases it */
@@ -91,7 +91,7 @@ struct SwigRV {
   /* SWIG_RV_LIST and SWIG_RV_DICT (keys only for dicts) */
   std::vector<SwigRV*> items;
   std::vector<std::string> keys;
-  /* SWIG_RV_PTR */
+  /* SWIG_RV_PTR; SWIG_RV_BUF: borrowed f64 storage of rows entries */
   void *ptr;
   swig_type_info *type;
   int own;
@@ -142,6 +142,18 @@ SWIGRUNTIME SwigRV* SWIG_Dotnet_NewI64(long long x) {
 SWIGRUNTIME SwigRV* SWIG_Dotnet_NewBool(bool x) {
   SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_BOOL, 1, 1);
   v->i64[0] = x ? 1 : 0;
+  return v;
+}
+
+/* Borrowed contiguous f64 storage, valid while the call that received it runs (C#: Memory<double>
+   over it, no copy); a null pointer is a null value */
+SWIGRUNTIME SwigRV* SWIG_Dotnet_NewF64Buffer(double *p, long long n) {
+  SwigRV *v = new SwigRV();
+  if (!p) return v;
+  v->kind = SWIG_RV_BUF;
+  v->ptr = p;
+  v->rows = n;
+  v->cols = 1;
   return v;
 }
 
@@ -253,6 +265,7 @@ SWIGRUNTIME std::string SWIG_Dotnet_TypeDesc(const SwigRV *v) {
   }
   case SWIG_RV_PTR: return v->type ? (v->type->str ? v->type->str : v->type->name) : "ptr";
   case SWIG_RV_FUN: return "fn";
+  case SWIG_RV_BUF: return "buffer";
   }
   return "?";
 }

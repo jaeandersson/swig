@@ -54,6 +54,7 @@ SWIGEXPORT void swig_rv_dict_push(SwigRV *d, const char *key, size_t n, SwigRV *
   d->keys.push_back(std::string(key, n));
   d->items.push_back(item);
 }
+SWIGEXPORT SwigRV* swig_rv_new_f64_buffer(double *p, long long n) { return SWIG_Dotnet_NewF64Buffer(p, n); }
 SWIGEXPORT SwigRV* swig_rv_new_ptr(void *ptr, swig_type_info *type, int own) { return SWIG_Dotnet_NewPointerObj(ptr, type, own ? SWIG_POINTER_OWN : 0); }
 SWIGEXPORT SwigRV* swig_rv_new_fun(void *ctx, swig_rv_invoke_t invoke, swig_rv_drop_t drop) {
   SwigRV *v = new SwigRV();
