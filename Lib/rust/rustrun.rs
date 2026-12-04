@@ -503,7 +503,8 @@ pub mod rt {
         Bool(bool),
         Int(i64),
         Float(f64),
-        /// Numeric matrix, column-major (rows, cols, data)
+        /// Numeric matrix with more than one row and column, column-major (rows, cols, data);
+        /// a vector is a List
         Matrix(usize, usize, Vec<f64>),
         Str(String),
         List(Vec<Value>),
@@ -574,9 +575,15 @@ pub mod rt {
                                 I64 => Value::Int(*swig_rv_i64_data(v.0)),
                                 _ => Value::Bool(*swig_rv_i64_data(v.0) != 0),
                             }
-                        } else if swig_rv_is_sparse(v.0) == 0 && (r <= 1 || c <= 1) && e != F64 {
-                            let d = std::slice::from_raw_parts(swig_rv_i64_data(v.0), r * c);
-                            Value::List(d.iter().map(|&x| if e == I64 { Value::Int(x) } else { Value::Bool(x != 0) }).collect())
+                        } else if swig_rv_is_sparse(v.0) == 0 && (r <= 1 || c <= 1) {
+                            // A vector of any element type is a list, e.g. std::vector<double>
+                            if e == F64 {
+                                let d = std::slice::from_raw_parts(swig_rv_f64_data(v.0), r * c);
+                                Value::List(d.iter().map(|&x| Value::Float(x)).collect())
+                            } else {
+                                let d = std::slice::from_raw_parts(swig_rv_i64_data(v.0), r * c);
+                                Value::List(d.iter().map(|&x| if e == I64 { Value::Int(x) } else { Value::Bool(x != 0) }).collect())
+                            }
                         } else {
                             let nnz = swig_rv_nnz(v.0);
                             let mut d = vec![0.0; r * c];
@@ -675,7 +682,8 @@ pub mod rt {
                 Value::None => write!(f, "None"),
                 Value::Bool(b) => write!(f, "{}", b),
                 Value::Int(i) => write!(f, "{}", i),
-                Value::Float(x) => write!(f, "{}", x),
+                // 2.0, not 2: a Float does not print as an Int
+                Value::Float(x) => write!(f, "{:?}", x),
                 Value::Str(s) => write!(f, "{}", s),
                 Value::Object(o) => write!(f, "<{}>", o.type_name()),
                 Value::Matrix(r, c, d) => {
@@ -722,6 +730,54 @@ pub mod rt {
                 Value::Dict(d) => RV::dict(d.iter().map(|(k, v)| (k.as_str(), v.to_rv()))),
                 Value::Object(o) => RV::ptr(o.0.ptr, o.0.ty, false),
             }
+        }
+    }
+
+    // Values from host values, e.g. `"text".into()`, `3.into()`, `vec![1.0, 2.0].into()`
+    impl From<bool> for Value {
+        fn from(b: bool) -> Value {
+            Value::Bool(b)
+        }
+    }
+
+    macro_rules! value_from_int {
+        ($($t:ty),*) => {$(
+            impl From<$t> for Value {
+                fn from(i: $t) -> Value {
+                    Value::Int(i as i64)
+                }
+            }
+        )*};
+    }
+    value_from_int!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+    impl From<f64> for Value {
+        fn from(x: f64) -> Value {
+            Value::Float(x)
+        }
+    }
+
+    impl From<&str> for Value {
+        fn from(s: &str) -> Value {
+            Value::Str(s.to_string())
+        }
+    }
+
+    impl From<String> for Value {
+        fn from(s: String) -> Value {
+            Value::Str(s)
+        }
+    }
+
+    impl<T: Into<Value>> From<Vec<T>> for Value {
+        fn from(l: Vec<T>) -> Value {
+            Value::List(l.into_iter().map(Into::into).collect())
+        }
+    }
+
+    impl From<BTreeMap<String, Value>> for Value {
+        fn from(d: BTreeMap<String, Value>) -> Value {
+            Value::Dict(d)
         }
     }
 
@@ -923,6 +979,12 @@ pub mod rt {
     impl<K: AsRef<str>, V: DictValue> DictValue for BTreeMap<K, V> {
         fn into_boxed(self) -> Box<dyn ToRV> {
             Box::new(Dict(self.into_iter().map(|(k, v)| (k.as_ref().to_string(), v.into_boxed())).collect()))
+        }
+    }
+
+    impl<K: AsRef<str>, V: DictRef> DictRef for BTreeMap<K, V> {
+        fn boxed(&self) -> Box<dyn ToRV> {
+            Box::new(Dict(self.iter().map(|(k, v)| (k.as_ref().to_string(), v.boxed())).collect()))
         }
     }
 
