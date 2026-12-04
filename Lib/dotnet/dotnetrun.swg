@@ -244,7 +244,7 @@ SWIGRUNTIME int SWIG_Dotnet_ConvertPtrAndOwn(SwigRV *v, void **ptr, swig_type_in
 SWIGRUNTIME std::string SWIG_Dotnet_TypeDesc(const SwigRV *v) {
   if (!v) return "null";
   switch (v->kind) {
-  case SWIG_RV_NIL: return "None";
+  case SWIG_RV_NIL: return "null";
   case SWIG_RV_NUM: {
     const char *e = v->elem == SWIG_RV_F64 ? "f64" : v->elem == SWIG_RV_I64 ? "i64" : "bool";
     if (v->rows == 1 && v->cols == 1 && !v->sparse) return e;

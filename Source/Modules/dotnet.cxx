@@ -1002,7 +1002,17 @@ int DOTNET::classDirectorMethod(Node *n, Node *parent, String *super) {
       Printf(w->code, "SwigRV *swig_upres = Swig::upcall(swig_get_self(), \"%s\", %d, swig_argv);\n", symname ? symname : name, idx);
       Printf(w->code, "if (swig_upres->kind == SWIG_RV_BASE) {\ndelete swig_upres;\n%s}\n", base_code);
       Printf(w->code, "if (swig_upres->kind == SWIG_RV_ERR) {\nstd::string swig_msg = swig_upres->str;\ndelete swig_upres;\nthrow Swig::DirectorMethodException(swig_msg);\n}\n");
-      Printf(w->code, "try {\n%s} catch (...) {\ndelete swig_upres;\nthrow;\n}\n", out_code);
+      Printf(w->code, "try {\n%s", out_code);
+      if (!is_void) {
+	/* A result that does not convert names the override, what it returned and the C# type expected */
+	std::string expected = csType(returntype, true);
+	if (expected.empty()) expected = Char(SwigType_str(returntype, 0));
+	for (size_t k; (k = expected.find("System.Collections.Generic.")) != std::string::npos;) expected.erase(k, 27);
+	Printf(w->code, "} catch (Swig::DirectorTypeMismatchException&) {\n");
+	Printf(w->code, "std::string swig_got = SWIG_Dotnet_TypeDesc(swig_upres);\ndelete swig_upres;\n");
+	Printf(w->code, "throw Swig::DirectorTypeMismatchException(\"C# %s() returned \" + swig_got + \", expected %s\");\n", symname ? symname : name, expected.c_str());
+      }
+      Printf(w->code, "} catch (...) {\ndelete swig_upres;\nthrow;\n}\n");
       Printf(w->code, "delete swig_upres;\n");
       if (!is_void) {
 	String *rettype = SwigType_str(returntype, 0);
