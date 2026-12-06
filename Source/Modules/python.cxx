@@ -102,6 +102,8 @@ static int stubs = 0;                 /* Emit PEP-484 .pyi stubs alongside the .
 static String *empty_string = 0;      /* reusable empty indent for stubEmitFunction */
 static Hash *stub_alias_in_table = 0; /* typemap doc token -> PEP-484 expansion (input pos) */
 static Hash *stub_alias_out_table = 0;/* typemap doc token -> PEP-484 expansion (output pos) */
+static Hash *stub_alias_def_table = 0;/* stub alias name -> the union it stands for */
+static List *stub_typevars = 0;       /* per %stub_typevar: its name, then its constraints */
 
 /* flags for the make_autodoc function */
 namespace {
@@ -748,6 +750,14 @@ public:
         Swig_register_filebyname("stubs_alias_out_table", f_out);
         Setattr(n, "python:f_stubs_alias_in", f_in);
         Setattr(n, "python:f_stubs_alias_out", f_out);
+        if (!stub_alias_def_table) stub_alias_def_table = NewHash();
+        String *f_def = NewString("");
+        Swig_register_filebyname("stubs_alias_def_table", f_def);
+        Setattr(n, "python:f_stubs_alias_def", f_def);
+        if (!stub_typevars) stub_typevars = NewList();
+        String *f_tv = NewString("");
+        Swig_register_filebyname("stubs_typevar_table", f_tv);
+        Setattr(n, "python:f_stubs_typevar", f_tv);
         if ((f_stubs_py = NewFile(stubname, "w", SWIG_output_files())) == 0) {
           FileErrorDisplay(stubname);
           Exit(EXIT_FAILURE);
@@ -979,6 +989,13 @@ public:
       String *user_preamble = (String *)Getattr(n, "python:f_stubs_preamble");
       if (user_preamble && Len(user_preamble) > 0)
         Printv(f_stubs_py, user_preamble, NIL);
+      stubDrainTypevars();
+      for (int t = 0; t < Len(stub_typevars); ++t) {
+        List *tv = Getitem(stub_typevars, t);
+        Printf(f_stubs_py, "%s = TypeVar(\"%s\"", Getitem(tv, 0), Getitem(tv, 0));
+        for (int k = 1; k < Len(tv); ++k) Printf(f_stubs_py, ", %s", Getitem(tv, k));
+        Printv(f_stubs_py, ")\n", NIL);
+      }
       Printv(f_stubs_py, "\n", NIL);
       if (Len(f_stubs_module) > 0)
         Printv(f_stubs_py, f_stubs_module, NIL);
@@ -2885,11 +2902,18 @@ public:
   /* Emit a single PEP-484 signature line (no newline).  Overload
    * dispatch is handled by the caller.
    *
+   * ann_out/dflt_out/ret_out collect the parameter annotations, which
+   * parameters have a default ("d"/"-" each) and the return annotation.
+   * ann_use/ret_use replace them: ann_use alone writes a narrowed variant
+   * of the overload, with ret_use it writes a generic one.
+   *
    * Walks wrap:parms directly (mirroring the same traversal that
    * populate_docParmList uses) so we can read each parm's default
    * value alongside its typemap doc string. */
   void stubWriteSignature(String *f, const String *indent, Node *ni,
-                          bool needs_self, bool is_constructor, List *ann_out = 0) {
+                          bool needs_self, bool is_constructor, List *ann_out = 0,
+                          String *dflt_out = 0, String *ret_out = 0, List *ann_use = 0,
+                          const String *ret_use = 0) {
     String *name = is_constructor ? NewString("__init__") : Copy(Swig_symname(ni));
 
     /* Expand SWIG defaultargs alias if present — matches make_pyParmList. */
@@ -2913,6 +2937,8 @@ public:
 
     Parm *pj = Getattr(source, "wrap:parms");
     if (!pj) pj = Getattr(source, "parms");
+    int n_in = 0;
+    bool any_default = false;
     while (pj) {
       bool is_input = !checkAttribute(pj, "tmap:in:numinputs", "0");
       bool is_argout = Getattr(pj, "tmap:argout") != 0;
@@ -2930,15 +2956,27 @@ public:
           Append(out_types, resolved);
         } else if (!is_self) {
           String *rendered = eq_object ? NewString("object") : pickStub(pj, false);
+          /* A narrowed parameter leaves its default to the sibling variants. */
+          bool narrowed = false;
+          if (ann_use) {
+            String *use = Getitem(ann_use, n_in);
+            narrowed = !ret_use && !Equal(use, rendered);
+            Delete(rendered);
+            rendered = Copy(use);
+          }
+          n_in++;
           if (ann_out) Append(ann_out, rendered);
           if (!first) Printv(f, ", ", NIL);
           Printv(f, pname ? Char(pname) : "_", ": ", rendered, NIL);
           String *pvalue = Getattr(pj, "value");
-          if (pvalue && Len(pvalue) > 0) {
+          bool has_default = pvalue && Len(pvalue) > 0 && !(narrowed && !any_default);
+          if (has_default) {
             String *lit = stubDefaultLiteral(pj);
             Printv(f, " = ", lit ? lit : "...", NIL);
             Delete(lit);
+            any_default = true;
           }
+          if (dflt_out) Append(dflt_out, has_default ? "d" : "-");
           Delete(rendered);
           first = false;
 
@@ -2955,6 +2993,7 @@ public:
     }
 
     Printv(f, ") -> ", NIL);
+    int ret_start = Len(f);
 
     if (is_constructor) {
       Printv(f, "None", NIL);
@@ -3037,6 +3076,11 @@ public:
       if (ret_stub) Delete(ret_stub);
     }
 
+    if (ret_use) {
+      Delslice(f, ret_start, DOH_END);
+      Append(f, ret_use);
+    }
+    if (ret_out) Append(ret_out, Char(f) + ret_start);
     Printv(f, ": ...\n", NIL);
     Delete(out_types);
     Delete(name);
@@ -3054,6 +3098,7 @@ public:
      * (e.g. Callback.eval_buffer collapses the 4-arg C++ signature
      * into a 2-tuple Python interface). */
     if (GetFlag(n, "feature:python:stub_skip")) return;
+    stubDrainAliasBuffer(stub_alias_def_table, "stubs_alias_def_table");
 
     List *dispatch = Swig_overload_rank(n, true);
     int nfunc = dispatch ? Len(dispatch) : 0;
@@ -3072,31 +3117,68 @@ public:
      * pairs, int/long variants) and hoist an overload above any earlier
      * one it is strictly narrower than (`str` before `Sequence[...]`,
      * anything before `Any`). */
-    List *sigs = NewList();
-    List *anns = NewList();
+    List *nodes = NewList(), *anns = NewList(), *dflts = NewList(), *rets = NewList();
     Hash *seen = NewHash();
     for (int i = 0; i < nfunc; ++i) {
       Node *ni = Getitem(dispatch, i);
-      String *sig = NewString("");
+      String *sig = NewString(""), *dflt = NewString(""), *ret = NewString("");
       List *ann = NewList();
-      stubWriteSignature(sig, indent, ni, kind == 1, kind == 3, ann);
-      if (Getattr(seen, sig)) { Delete(sig); Delete(ann); continue; }
-      Setattr(seen, sig, "1");
-      int pos = Len(sigs);
-      for (int j = 0; j < Len(sigs); ++j)
-        if (stubNarrower(ann, Getitem(anns, j))) { pos = j; break; }
-      Insert(sigs, pos, sig);
-      Insert(anns, pos, ann);
+      stubWriteSignature(sig, indent, ni, kind == 1, kind == 3, ann, dflt, ret);
+      if (!Getattr(seen, sig)) {
+        Setattr(seen, sig, "1");
+        int pos = Len(nodes);
+        for (int j = 0; j < Len(nodes); ++j)
+          if (stubNarrower(ann, Getitem(anns, j))) { pos = j; break; }
+        Insert(nodes, pos, ni);
+        Insert(anns, pos, ann);
+        Insert(dflts, pos, dflt);
+        Insert(rets, pos, ret);
+      }
+      Delete(sig); Delete(ann); Delete(dflt); Delete(ret);
     }
-    int nsig = Len(sigs);
-    for (int i = 0; i < nsig; ++i) {
-      if (nsig > 1)
+
+    /* A type checker tries each overload with the argument types as written
+     * and only splits a union when none accepts it whole; a generic argument
+     * it does not split at all.  So an overload set that depends on the
+     * argument type is spelled as generic functions where that is what it
+     * is, and what remains must not share arguments across return types:
+     * carve the earlier overloads out of each later one. */
+    int nsig = Len(nodes);
+    List *insts = NewList(), *inst_dflts = NewList();  /* what the generic overloads take */
+    List *out = NewList();
+    for (int j = 0; j < nsig; ++j) {
+      List *after = NewList();
+      stubGeneric(j, nodes, anns, dflts, rets, indent, kind, out, after, insts, inst_dflts);
+      List *variants = NewList();
+      Append(variants, Getitem(anns, j));
+      for (int i = j - 1; i >= 0; --i) {
+        if (Equal(Getitem(rets, i), Getitem(rets, j))) continue;
+        if (!Equal(Getitem(dflts, i), Getitem(dflts, j))) continue;
+        stubCarveAll(variants, Getitem(anns, i), false);
+      }
+      for (int i = 0; i < Len(insts); ++i)
+        if (Equal(Getitem(inst_dflts, i), Getitem(dflts, j)))
+          stubCarveAll(variants, Getitem(insts, i), true);
+      for (int v = 0; v < Len(variants); ++v) {
+        String *sig = NewString("");
+        stubWriteSignature(sig, indent, Getitem(nodes, j), kind == 1, kind == 3, 0, 0, 0, Getitem(variants, v));
+        Append(out, sig);
+        Delete(sig);
+      }
+      for (int v = 0; v < Len(after); ++v) Append(out, Getitem(after, v));
+      Delete(variants); Delete(after);
+    }
+    Delete(insts); Delete(inst_dflts);
+
+    int nout = Len(out);
+    for (int i = 0; i < nout; ++i) {
+      if (nout > 1)
         Printv(f_stubs, indent, "@overload\n", NIL);
       if (kind == 2)
         Printv(f_stubs, indent, "@staticmethod\n", NIL);
-      Printv(f_stubs, Getitem(sigs, i), NIL);
+      Printv(f_stubs, Getitem(out, i), NIL);
     }
-    Delete(sigs); Delete(anns); Delete(seen);
+    Delete(out); Delete(nodes); Delete(anns); Delete(dflts); Delete(rets); Delete(seen);
     if (kind != 0 /* free */ ) f_stubs_class_members++;
     if (single) Delete(single);
   }
@@ -3120,33 +3202,55 @@ public:
     return out;
   }
 
-  /* x is at least as narrow as y.  Only the subset relations a stub
+  /* Union members of an annotation, stub aliases expanded. */
+  static void stubExpand(const String *t, List *out, int depth = 0) {
+    List *ms = stubUnionMembers(t);
+    for (int i = 0; i < Len(ms); ++i) {
+      String *m = Getitem(ms, i);
+      String *def = stub_alias_def_table && depth < 8 ? Getattr(stub_alias_def_table, m) : 0;
+      if (def) {
+        stubExpand(def, out, depth + 1);
+      } else {
+        bool dup = false;
+        for (int j = 0; !dup && j < Len(out); ++j) dup = Equal(Getitem(out, j), m);
+        if (!dup) Append(out, m);
+      }
+    }
+    Delete(ms);
+  }
+
+  /* One union member within another.  Only the subset relations a stub
    * emitter can be sure of: identity, Any, the numeric tower, str as a
-   * Sequence, Sequence[a] within Sequence[b], and unions member-wise. */
+   * Sequence, and Sequence[a] within Sequence[b]. */
+  static bool stubMemberWithin(const String *x, const String *y) {
+    if (Equal(x, y) || Equal(y, "Any")) return true;
+    bool x_str = Equal(x, "str") || Equal(x, "builtins.str");
+    bool x_seq = Strncmp(x, "Sequence[", 9) == 0, y_seq = Strncmp(y, "Sequence[", 9) == 0;
+    if (Equal(x, "bool")) return Equal(y, "int") || Equal(y, "float");
+    if (Equal(x, "int")) return Equal(y, "float");
+    if (x_str) return y_seq;
+    if (!x_seq || !y_seq) return false;
+    String *xi = NewStringWithSize(Char((String *)x) + 9, Len(x) - 10);
+    String *yi = NewStringWithSize(Char((String *)y) + 9, Len(y) - 10);
+    bool ok = stubNarrowerOrEqual(xi, yi);
+    Delete(xi); Delete(yi);
+    return ok;
+  }
+
+  static bool stubMemberWithinAny(const String *x, List *ys) {
+    for (int j = 0; j < Len(ys); ++j)
+      if (stubMemberWithin(x, Getitem(ys, j))) return true;
+    return false;
+  }
+
+  /* x is at least as narrow as y, union member by union member. */
   static bool stubNarrowerOrEqual(const String *x, const String *y) {
     if (Equal(x, y) || Equal(y, "Any")) return true;
-    List *xs = stubUnionMembers(x), *ys = stubUnionMembers(y);
+    List *xs = NewList(), *ys = NewList();
+    stubExpand(x, xs);
+    stubExpand(y, ys);
     bool ok = true;
-    if (Len(xs) > 1 || Len(ys) > 1) {
-      for (int i = 0; ok && i < Len(xs); ++i) {
-        bool found = false;
-        for (int j = 0; !found && j < Len(ys); ++j)
-          found = stubNarrowerOrEqual(Getitem(xs, i), Getitem(ys, j));
-        ok = found;
-      }
-    } else {
-      bool x_str = Equal(x, "str") || Equal(x, "builtins.str");
-      bool x_seq = Strncmp(x, "Sequence[", 9) == 0, y_seq = Strncmp(y, "Sequence[", 9) == 0;
-      if (Equal(x, "bool")) ok = Equal(y, "int") || Equal(y, "float");
-      else if (Equal(x, "int")) ok = Equal(y, "float");
-      else if (x_str) ok = y_seq;
-      else if (x_seq && y_seq) {
-        String *xi = NewStringWithSize(Char((String *)x) + 9, Len(x) - 10);
-        String *yi = NewStringWithSize(Char((String *)y) + 9, Len(y) - 10);
-        ok = stubNarrowerOrEqual(xi, yi);
-        Delete(xi); Delete(yi);
-      } else ok = false;
-    }
+    for (int i = 0; ok && i < Len(xs); ++i) ok = stubMemberWithinAny(Getitem(xs, i), ys);
     Delete(xs); Delete(ys);
     return ok;
   }
@@ -3161,6 +3265,380 @@ public:
       if (!stubNarrowerOrEqual(y, x)) strict = true;
     }
     return strict;
+  }
+
+  /* Annotation v without what annotation i accepts, as union members.
+   * `shared` tells whether they have anything in common; the result is
+   * false when a member of v is only partly inside i. */
+  static bool stubWithout(const String *v, const String *i, List *rest, bool &shared) {
+    List *vs = NewList(), *is = NewList();
+    stubExpand(v, vs);
+    stubExpand(i, is);
+    bool ok = true;
+    shared = false;
+    for (int k = 0; k < Len(vs); ++k) {
+      String *m = Getitem(vs, k);
+      if (stubMemberWithinAny(m, is)) { shared = true; continue; }
+      for (int j = 0; j < Len(is); ++j)
+        if (stubMemberWithin(Getitem(is, j), m)) { shared = true; ok = false; }
+      Append(rest, m);
+    }
+    Delete(vs); Delete(is);
+    return ok;
+  }
+
+  /* The two annotations have a union member in common. */
+  static bool stubOverlap(const String *x, const String *y) {
+    List *xs = NewList(), *ys = NewList();
+    stubExpand(x, xs);
+    stubExpand(y, ys);
+    bool meet = false;
+    for (int i = 0; !meet && i < Len(xs); ++i)
+      for (int j = 0; !meet && j < Len(ys); ++j)
+        meet = stubMemberWithin(Getitem(xs, i), Getitem(ys, j)) || stubMemberWithin(Getitem(ys, j), Getitem(xs, i));
+    Delete(xs); Delete(ys);
+    return meet;
+  }
+
+  /* Render union members, each complete alias folded back to its name. */
+  static String *stubUnion(List *ms) {
+    List *cur = Copy(ms);
+    for (;;) {
+      String *best = 0;
+      List *best_exp = 0;
+      for (Iterator it = First(stub_alias_def_table); it.key; it = Next(it)) {
+        List *exp = NewList();
+        stubExpand(it.key, exp);
+        bool fits = Len(exp) > 1 && Len(exp) <= Len(cur);
+        for (int k = 0; fits && k < Len(exp); ++k) fits = stubListHas(cur, Getitem(exp, k));
+        bool better = fits && (!best || Len(exp) > Len(best_exp) ||
+                               (Len(exp) == Len(best_exp) && Strcmp(it.key, best) < 0));
+        if (better) {
+          Delete(best_exp);
+          best = it.key;
+          best_exp = exp;
+        } else {
+          Delete(exp);
+        }
+      }
+      if (!best) break;
+      List *folded = NewList();
+      bool placed = false;
+      for (int k = 0; k < Len(cur); ++k) {
+        String *m = Getitem(cur, k);
+        if (!stubListHas(best_exp, m)) Append(folded, m);
+        else if (!placed) { Append(folded, best); placed = true; }
+      }
+      Delete(best_exp);
+      Delete(cur);
+      cur = folded;
+    }
+    /* int and bool are already a float; bool is already an int. */
+    bool has_float = stubListHas(cur, "float"), has_int = stubListHas(cur, "int");
+    String *out = NewString("");
+    for (int k = 0; k < Len(cur); ++k) {
+      String *m = Getitem(cur, k);
+      if (Equal(m, "bool") && (has_int || has_float)) continue;
+      if (Equal(m, "int") && has_float) continue;
+      if (Len(out)) Append(out, " | ");
+      Append(out, m);
+    }
+    Delete(cur);
+    return out;
+  }
+
+  static bool stubListHas(List *l, const_String_or_char_ptr x) {
+    for (int k = 0; k < Len(l); ++k)
+      if (Equal(Getitem(l, k), x)) return true;
+    return false;
+  }
+
+  /* Replace identifier `from` by `to`. */
+  static String *stubReplaceName(const String *t, const String *from, const String *to) {
+    String *out = NewString("");
+    const char *c = Char((String *)t);
+    int n = Len(t), i = 0;
+    while (i < n) {
+      if (isalpha((unsigned char)c[i]) || c[i] == '_') {
+        int j = i;
+        while (j < n && (isalnum((unsigned char)c[j]) || c[j] == '_' || c[j] == '.')) j++;
+        String *id = NewStringWithSize(c + i, j - i);
+        Append(out, Equal(id, from) ? to : id);
+        Delete(id);
+        i = j;
+      } else {
+        Putc(c[i++], out);
+      }
+    }
+    return out;
+  }
+
+  /* What a parameter of type `c` accepts: its input alias, or itself. */
+  static String *stubInputOf(const String *c) {
+    String *a = stub_alias_in_table ? Getattr(stub_alias_in_table, c) : 0;
+    return a ? a : (String *)c;
+  }
+
+  /* Overloads that differ only in which constraint of a TypeVar they take
+   * and return are one generic function.  Emit it ahead of the first of
+   * them, once per such parameter: that one the TypeVar itself, the others
+   * also what every constraint converts from.  Unlike the overloads it
+   * replaces nothing; it types a call whose argument is itself generic. */
+  void stubGeneric(int first, List *nodes, List *anns, List *dflts, List *rets,
+                   const String *indent, int kind, List *out, List *after,
+                   List *insts, List *inst_dflts) {
+    stubDrainTypevars();
+    List *ann = Getitem(anns, first);
+    String *ret = Getitem(rets, first);
+    int n = Len(ann), nsig = Len(nodes);
+    for (int t = 0; t < Len(stub_typevars); ++t) {
+      List *tv = Getitem(stub_typevars, t);
+      String *name = Getitem(tv, 0), *c0 = Getitem(tv, 1);
+      int ncons = Len(tv) - 1;
+      String *generic_ret = stubReplaceName(ret, c0, name);
+      bool family = !Equal(generic_ret, ret);
+      /* The same overload for every other constraint, later in the set. */
+      String *where = 0;
+      List *members = NewList();
+      int last = first;
+      for (int k = 2; family && k <= ncons; ++k) {
+        String *ck = Getitem(tv, k);
+        String *want_ret = stubReplaceName(ret, c0, ck);
+        family = false;
+        for (int b = last + 1; !family && b < nsig; ++b) {
+          List *other = Getitem(anns, b);
+          if (Len(other) != n || !Equal(Getitem(dflts, b), Getitem(dflts, first))) continue;
+          if (!Equal(Getitem(rets, b), want_ret)) continue;
+          String *here = NewString(",");
+          bool same = true;
+          for (int p = 0; same && p < n; ++p) {
+            String *x = Getitem(ann, p), *y = Getitem(other, p);
+            if (Equal(x, y)) continue;
+            String *xk = stubReplaceName(x, stubInputOf(c0), stubInputOf(ck));
+            same = Equal(xk, y);
+            Printf(here, "%d,", p);
+            Delete(xk);
+          }
+          if (same && Len(here) > 1 && (!where || Equal(where, here))) {
+            if (!where) where = Copy(here);
+            Append(members, other);
+            family = true;
+            last = b;
+          }
+          Delete(here);
+        }
+        Delete(want_ret);
+      }
+      /* A constraint must not pass for an earlier one. */
+      for (int k = 2; family && k <= ncons; ++k)
+        for (int j = 1; family && j < k; ++j)
+          family = !stubNarrowerOrEqual(Getitem(tv, k), stubInputOf(Getitem(tv, j)));
+      if (family) {
+        /* What every constraint converts from. */
+        List *common = NewList();
+        stubExpand(stubInputOf(c0), common);
+        for (int k = 2; k <= ncons; ++k) {
+          List *ek = NewList(), *keep = NewList();
+          stubExpand(stubInputOf(Getitem(tv, k)), ek);
+          for (int i = 0; i < Len(common); ++i)
+            if (stubListHas(ek, Getitem(common, i))) Append(keep, Getitem(common, i));
+          Delete(common); Delete(ek);
+          common = keep;
+        }
+        /* Every constraint converts from it; is it one itself (float)? */
+        bool bottom_is_constraint = Len(common) > 0;
+        for (int i = 0; bottom_is_constraint && i < Len(common); ++i) {
+          bool within = false;
+          for (int k = 1; !within && k <= ncons; ++k) within = stubMemberWithin(Getitem(common, i), Getitem(tv, k));
+          bottom_is_constraint = within;
+        }
+        String *bottom = stubUnion(common);
+        String *loose = Len(bottom) ? NewStringf("%s | %s", name, bottom) : Copy(name);
+        Delete(common);
+        /* The family parameters. */
+        List *fam = NewList();
+        bool containers = true;
+        for (int p = 0; p < n; ++p) {
+          if (Equal(Getitem(ann, p), Getitem(Getitem(members, 0), p))) continue;
+          Append(fam, NewStringf("%d", p));
+          if (Equal(Getitem(ann, p), stubInputOf(c0))) containers = false;
+        }
+        int nfam = Len(fam);
+        /* All of them the TypeVar; then one generic overload per family
+         * parameter: that one the TypeVar, the others also what converts.
+         * `T | float` with float a constraint reads as T to a type
+         * checker, so there spell out every mix of T and float instead. */
+        List *generics = NewList();
+        int all = (1 << nfam) - 1;
+        int nmix = bottom_is_constraint ? (nfam <= 3 ? all : 0) : (nfam > 1 ? nfam + 1 : 1);
+        for (int m = 0; m < nmix; ++m) {
+          int mask = bottom_is_constraint ? all - m : (m == 0 ? all : 1 << (m - 1));
+          List *g = Copy(ann);
+          for (int f = 0; f < nfam; ++f) {
+            int p = atoi(Char(Getitem(fam, f)));
+            bool pure = (mask >> f) & 1;
+            const String *to = pure ? name : (bottom_is_constraint ? bottom : loose);
+            Setitem(g, p, stubReplaceName(Getitem(ann, p), stubInputOf(c0), to));  /* takes over the reference */
+          }
+          Append(generics, g);
+          Delete(g);
+        }
+        /* A list may hold the TypeVar next to what converts (`[x, 0]`): the
+         * TypeVar is then that of some element.  Behind the overload for the
+         * first constraint, which takes the lists that hold none. */
+        List *mixed = 0;
+        if (containers && !bottom_is_constraint) {
+          mixed = Copy(ann);
+          for (int f = 0; f < nfam; ++f) {
+            int p = atoi(Char(Getitem(fam, f)));
+            Setitem(mixed, p, stubReplaceName(Getitem(ann, p), stubInputOf(c0), loose));  /* takes over the reference */
+          }
+        }
+        Delete(fam); Delete(bottom);
+        /* An unrelated overload in between must not lose calls to it. */
+        for (int z = first + 1; family && z < last; ++z) {
+          List *other = Getitem(anns, z);
+          if (Len(other) != n || stubListHas(members, other)) continue;
+          for (int v = 0; family && v < Len(generics); ++v)
+            for (int k = 1; family && k <= ncons; ++k) {
+              String *inst_ret = stubReplaceName(ret, c0, Getitem(tv, k));
+              bool meet = !Equal(inst_ret, Getitem(rets, z));
+              Delete(inst_ret);
+              for (int p = 0; meet && p < n; ++p) {
+                String *inst = stubReplaceName(Getitem(Getitem(generics, v), p), name, Getitem(tv, k));
+                meet = stubOverlap(inst, Getitem(other, p));
+                Delete(inst);
+              }
+              family = !meet;
+            }
+        }
+        for (int v = 0; family && v < Len(generics); ++v) {
+          /* What it takes, constraint by constraint. */
+          List *mine = NewList();
+          bool news = false;
+          for (int k = 1; k <= ncons; ++k) {
+            List *inst = NewList();
+            for (int p = 0; p < n; ++p) {
+              String *ip = stubReplaceName(Getitem(Getitem(generics, v), p), name, Getitem(tv, k));
+              Append(inst, ip);
+              Delete(ip);
+            }
+            bool known = false;
+            for (int i = 0; !known && i < Len(insts); ++i)
+              known = Equal(Getitem(inst_dflts, i), Getitem(dflts, first)) && stubWithin(inst, Getitem(insts, i));
+            if (!known) news = true;
+            Append(mine, inst);
+            Delete(inst);
+          }
+          /* Nothing an earlier generic overload does not take already. */
+          if (news) {
+            String *sig = NewString("");
+            stubWriteSignature(sig, indent, Getitem(nodes, first), kind == 1, kind == 3, 0, 0, 0, Getitem(generics, v), generic_ret);
+            Append(out, sig);
+            Delete(sig);
+            for (int k = 0; k < Len(mine); ++k) {
+              Append(insts, Getitem(mine, k));
+              Append(inst_dflts, Getitem(dflts, first));
+            }
+          }
+          Delete(mine);
+        }
+        if (family && mixed) {
+          String *sig = NewString("");
+          stubWriteSignature(sig, indent, Getitem(nodes, first), kind == 1, kind == 3, 0, 0, 0, mixed, generic_ret);
+          Append(after, sig);
+          Delete(sig);
+        }
+        Delete(mixed);
+        Delete(generics);
+        Delete(loose);
+      }
+      Delete(generic_ret); Delete(members); Delete(where);
+    }
+  }
+
+  /* Read the %stub_typevar lines, `NAME=C1, C2, ...`. */
+  void stubDrainTypevars() {
+    File *f = Swig_filebyname("stubs_typevar_table");
+    if (!f || Len((String *)f) == 0) return;
+    List *lines = Split((String *)f, '\n', -1);
+    for (int i = 0; i < Len(lines); ++i) {
+      String *line = Getitem(lines, i);
+      char *eq = Strchr(line, '=');
+      if (!eq) continue;
+      List *tv = NewList();
+      String *name = NewStringWithSize(Char(line), (int)(eq - Char(line)));
+      Chop(name);
+      Append(tv, name);
+      String *rhs = NewString(eq + 1);
+      List *cons = Split(rhs, ',', -1);
+      for (int k = 0; k < Len(cons); ++k) {
+        String *c = Getitem(cons, k);
+        while (Len(c) && Char(c)[0] == ' ') Delslice(c, 0, 1);
+        Chop(c);
+        if (Len(c)) Append(tv, c);
+      }
+      if (Len(tv) > 2) Append(stub_typevars, tv);
+      Delete(name); Delete(rhs); Delete(cons); Delete(tv);
+    }
+    Delete(lines);
+    Clear((String *)f);
+  }
+
+  /* Every parameter of `a` at least as narrow as `b`'s. */
+  static bool stubWithin(List *a, List *b) {
+    if (Len(a) != Len(b)) return false;
+    for (int i = 0; i < Len(a); ++i)
+      if (!stubNarrowerOrEqual(Getitem(a, i), Getitem(b, i))) return false;
+    return true;
+  }
+
+  /* Parameters `v` minus the calls an earlier overload `e` takes: one
+   * variant per parameter, narrowed to what `e` rejects there.  `v` is kept
+   * whole when the two share no call or a remainder has no short spelling;
+   * when `e` takes all of it, it is kept whole or (`drop`) not at all. */
+  static void stubCarve(List *v, List *e, bool drop, List *out) {
+    int n = Len(v);
+    List *narrowed = NewList();
+    bool carve = n > 0 && n == Len(e);
+    for (int p = 0; carve && p < n; ++p) {
+      List *rest = NewList();
+      bool shared;
+      carve = stubWithout(Getitem(v, p), Getitem(e, p), rest, shared) && shared;
+      String *u = stubUnion(rest);
+      List *ms = stubUnionMembers(u);
+      if (Len(ms) > 4) carve = false;
+      Append(narrowed, u);
+      Delete(rest); Delete(u); Delete(ms);
+    }
+    int made = 0;
+    for (int p = 0; carve && p < n; ++p) {
+      if (Len(Getitem(narrowed, p)) == 0) continue;
+      List *w = Copy(v);
+      Setitem(w, p, Copy(Getitem(narrowed, p)));  /* takes over the reference */
+      Append(out, w);
+      Delete(w);
+      made++;
+    }
+    if (!made && !(carve && drop)) Append(out, v);
+    Delete(narrowed);
+  }
+
+  /* Carve `e` out of every variant, then drop variants another one covers. */
+  static void stubCarveAll(List *variants, List *e, bool drop) {
+    List *next = NewList();
+    for (int v = 0; v < Len(variants); ++v) stubCarve(Getitem(variants, v), e, drop, next);
+    Clear(variants);
+    for (int v = 0; v < Len(next); ++v) {
+      List *w = Getitem(next, v);
+      bool covered = false;
+      for (int u = 0; !covered && u < Len(next); ++u) {
+        List *o = Getitem(next, u);
+        covered = u != v && stubWithin(w, o) && (u < v || !stubWithin(o, w));
+      }
+      if (!covered) Append(variants, w);
+    }
+    Delete(next);
   }
 
   /* Drain the %insert("stubs_alias_{in,out}_table") buffer — each line

@@ -66,9 +66,47 @@
  *   %stub_alias_in(SX, SX | _SupportsSX | _DM)
  */
 %define %stub_alias_in(NAME, TYPES...)
-%insert("stubs_preamble") %{_##NAME: TypeAlias = TYPES
-%}
+%stub_alias(_##NAME, TYPES)
 %insert("stubs_alias_in_table") %{NAME=_##NAME
+%}
+%enddef
+
+/* %stub_alias(NAME, TYPES...)
+ *
+ * Emits `NAME: TypeAlias = TYPES` in the stub preamble, nothing more: a
+ * named part for other aliases to build on.  The emitter knows what every
+ * alias stands for, and names the part of a union that is left when it
+ * makes overloads disjoint:
+ *
+ *   %stub_alias(_DMArray, DM | Sequence[float] | NDArray[Any])
+ *   %stub_alias_in(DM, float | _DMArray)
+ *
+ *   def sin(x: float) -> float: ...
+ *   def sin(x: _DMArray) -> DM: ...
+ */
+%define %stub_alias(NAME, TYPES...)
+%insert("stubs_preamble") %{NAME: TypeAlias = TYPES
+%}
+%insert("stubs_alias_def_table") %{NAME=TYPES
+%}
+%enddef
+
+/* %stub_typevar(NAME, CONSTRAINTS...)
+ *
+ * Emits `NAME = TypeVar("NAME", CONSTRAINTS)` after the stub preamble.  Where
+ * an overload set has one overload per constraint, the same but for that
+ * type, the emitter puts the generic function ahead of them:
+ *
+ *   %stub_typevar(_T, DM, SX, MX)
+ *
+ *   def fmax(x: _T, y: _T | _DM) -> _T: ...
+ *   def fmax(x: _T | _DM, y: _T) -> _T: ...
+ *
+ * so a call with a generic argument (`x: TypeVar("M", DM, MX)`) keeps its
+ * type.  List the constraints narrowest first.
+ */
+%define %stub_typevar(NAME, CONSTRAINTS...)
+%insert("stubs_typevar_table") %{NAME=CONSTRAINTS
 %}
 %enddef
 
@@ -161,6 +199,8 @@ def NAME(ARGS) -> RET: ...
 
 #else
 
+%define %stub_alias(NAME, TYPES...) %enddef
+%define %stub_typevar(NAME, CONSTRAINTS...) %enddef
 %define %stub_alias_in(NAME, TYPES...) %enddef
 %define %stub_alias_out(NAME, TYPES...) %enddef
 %define %stub_alias_in_key(KEY, TYPES...) %enddef
