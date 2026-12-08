@@ -162,6 +162,24 @@ _argouts[_argout_idx++] = (void*)(X);
 "(()=>{const __p=$call;const __s=M.UTF8ToString(__p);M._free(__p);return __s;})()"
 
 // ============================================================================
+// char* — a JS string; a returned buffer stays owned by C++
+// ============================================================================
+
+%typemap(ctype) char*, const char* "const char*"
+%typemap(in, tsstub_in="string") char*, const char* %{ $1 = ($1_ltype)$input; %}
+%typemap(out, tsstub_out="string | null") char*, const char* %{ $result = $1; %}
+%typemap(jsin) char*, const char* %{
+      const __nps$argnum = M.lengthBytesUTF8($input);
+      const __ps$argnum  = M._malloc(__nps$argnum + 1);
+      M.stringToUTF8($input, __ps$argnum, __nps$argnum + 1);
+%}
+%typemap(jsarg) char*, const char* "__ps$argnum"
+%typemap(jsfree) char*, const char* %{
+      M._free(__ps$argnum);
+%}
+%typemap(jsout) char*, const char* "(()=>{const __p=$call;return __p?M.UTF8ToString(__p):null;})()"
+
+// ============================================================================
 // bool — round-trip through int for clean 0/1 across the wasm boundary
 // ============================================================================
 
