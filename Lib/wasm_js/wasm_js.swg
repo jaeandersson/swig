@@ -191,6 +191,25 @@ _argouts[_argout_idx++] = (void*)(X);
                "Number($input)"
 
 // ============================================================================
+// Typecheck precedences of the primitive types: as in the other targets they
+// order the overloads of a dispatcher, most specific first (the checks
+// themselves are typeof tests in the generated JS)
+// ============================================================================
+
+%typecheck(SWIG_TYPECHECK_BOOL) bool, const bool& "";
+%typecheck(SWIG_TYPECHECK_INT8) signed char, const signed char& "";
+%typecheck(SWIG_TYPECHECK_UINT8) unsigned char, const unsigned char& "";
+%typecheck(SWIG_TYPECHECK_INT16) short, const short& "";
+%typecheck(SWIG_TYPECHECK_UINT16) unsigned short, const unsigned short& "";
+%typecheck(SWIG_TYPECHECK_INT32) int, const int&, long, const long& "";
+%typecheck(SWIG_TYPECHECK_UINT32) unsigned int, const unsigned int&, unsigned long, const unsigned long& "";
+%typecheck(SWIG_TYPECHECK_INT64) long long, const long long& "";
+%typecheck(SWIG_TYPECHECK_UINT64) unsigned long long, const unsigned long long& "";
+%typecheck(SWIG_TYPECHECK_FLOAT) float, const float& "";
+%typecheck(SWIG_TYPECHECK_DOUBLE) double, const double& "";
+%typecheck(SWIG_TYPECHECK_STRING) std::string, const std::string&, char*, const char* "";
+
+// ============================================================================
 // %wasm_vec(T, NAME) — JS-side `Array <-> XVector` autoconversion typemaps
 // ============================================================================
 //

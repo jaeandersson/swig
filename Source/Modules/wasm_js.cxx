@@ -687,6 +687,28 @@ protected:
   }
 
   /* Parm has typemap(in, numinputs=0) — server-side filled, not in wasm sig. */
+  /* An overload's place in its dispatcher, as Swig_overload_rank orders
+     overloads for the other script targets: by the typecheck precedence
+     of each input in turn, most specific first (no precedence: last). */
+  String *rank_key(ParmList *p) {
+    String *key = NewString("");
+    Swig_typemap_attach_parms("typecheck", p, 0);
+    for (Parm *q = p; q; q = nextSibling(q)) {
+      if (is_in_numinputs0(q)) continue;
+      String *prec = Getattr(q, "tmap:typecheck:precedence");
+      Printf(key, "%05d,", prec ? atoi(Char(prec)) : 99999);
+    }
+    return key;
+  }
+
+  /* Insert a dispatcher entry after the entries of equal or lower rank */
+  void insert_ranked(List *l, Hash *entry, String *rank) {
+    Setattr(entry, "rank", rank);
+    int i = Len(l);
+    while (i > 0 && Strcmp(Getattr((Hash *)Getitem(l, i - 1), "rank"), rank) > 0) --i;
+    Insert(l, i, entry);
+  }
+
   bool is_in_numinputs0(Parm *q) {
     return checkAttribute(q, "tmap:in:numinputs", "0");
   }
@@ -4092,7 +4114,7 @@ int WASM_JS::constructorHandler(Node *n) {
       Printv(js_body, defaults, body, NIL);
       Setattr(entry, "js_body", js_body);
       Delete(js_body); Delete(defaults); Delete(body);
-      Append(ctor_overloads, entry);
+      insert_ranked(ctor_overloads, entry, rank_key(p));
     }
 
     Delete(swig_name); Delete(decls); Delete(args); Delete(cmangle);
@@ -4283,7 +4305,7 @@ int WASM_JS::memberfunctionHandler(Node *n) {
       else Delete(type_checks);
     }
 
-    Append(lst, entry);
+    insert_ranked(lst, entry, rank_key(p));
   }
   Delete(key);
 
@@ -4478,7 +4500,7 @@ int WASM_JS::staticmemberfunctionHandler(Node *n) {
       }
     }
 
-    Append(lst, entry);
+    insert_ranked(lst, entry, rank_key(p));
   }
 
   Delete(key);
@@ -4608,7 +4630,7 @@ int WASM_JS::globalfunctionHandler(Node *n) {
       else Delete(type_checks);
     }
 
-    Append(overloads, entry);
+    insert_ranked(overloads, entry, rank_key(p));
     Delete(defaults_prologue);
   }
 
