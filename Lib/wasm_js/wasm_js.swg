@@ -183,6 +183,13 @@ _argouts[_argout_idx++] = (void*)(X);
                unsigned long long, const unsigned long long&, unsigned long long&
                "BigInt($input)"
 
+// 32-bit integers (long too, in wasm32) take a bigint as well, as Number
+%typemap(jsarg) int, const int&, unsigned int, const unsigned int&,
+               long, const long&, unsigned long, const unsigned long&,
+               short, const short&, unsigned short, const unsigned short&,
+               signed char, const signed char&, unsigned char, const unsigned char&
+               "Number($input)"
+
 // ============================================================================
 // %wasm_vec(T, NAME) — JS-side `Array <-> XVector` autoconversion typemaps
 // ============================================================================

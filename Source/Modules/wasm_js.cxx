@@ -449,11 +449,14 @@ protected:
         /* Strict: a JS number is NOT a bool, so overload dispatch lets
            f(int, int) win over f(int, bool) etc. */
         r = NewStringf("(typeof args[%d] === 'boolean')", pi);
-      } else if (tk == T_INT  || tk == T_UINT
-              || tk == T_SHORT || tk == T_USHORT
-              || tk == T_LONG  || tk == T_ULONG
-              || tk == T_LONGLONG || tk == T_ULONGLONG
-              || tk == T_SCHAR || tk == T_UCHAR
+      } else if (tk == T_INT || tk == T_SHORT || tk == T_LONG || tk == T_SCHAR
+              || tk == T_UINT || tk == T_USHORT || tk == T_ULONG || tk == T_UCHAR) {
+        /* A 32-bit integer (long too, in wasm32): a bigint only when it
+           fits, else a 64-bit overload takes it (as Python's range check) */
+        bool u = tk == T_UINT || tk == T_USHORT || tk == T_ULONG || tk == T_UCHAR;
+        r = NewStringf("(typeof args[%d] === 'number' || (typeof args[%d] === 'bigint' && BigInt.as%sIntN(32, args[%d]) === args[%d]))",
+                       pi, pi, u ? "U" : "", pi, pi);
+      } else if (tk == T_LONGLONG || tk == T_ULONGLONG
               || tk == T_FLOAT || tk == T_DOUBLE) {
         r = NewStringf("(typeof args[%d] === 'number' || typeof args[%d] === 'bigint')",
                        pi, pi);
@@ -711,14 +714,36 @@ protected:
         Printf(out, "%s%s %s", s == 0 ? "" : ", ", tm, oname);
       } else {
         SwigType *t = Getattr(q, "type");
-        String *ts = SwigType_str(t, 0);
+        SwigType *v = const_ref_primitive(t);
+        String *ts = SwigType_str(v ? v : t, 0);
         Printf(out, "%s%s %s", s == 0 ? "" : ", ", ts, oname);
         Delete(ts);
+        Delete(v);
       }
       Delete(oname);
       ++s;
     }
     return out;
+  }
+
+  /* The value type of a const reference to a number or bool, which
+     crosses the wasm boundary by value (a reference would be a pointer
+     into wasm memory); 0 for any other type */
+  SwigType *const_ref_primitive(SwigType *t) {
+    if (!SwigType_isreference(t)) return 0;
+    SwigType *v = Copy(t);
+    SwigType_del_reference(v);
+    if (!SwigType_isconst(v)) { Delete(v); return 0; }
+    SwigType_del_qualifier(v);
+    switch (SwigType_type(v)) {
+    case T_BOOL: case T_SCHAR: case T_UCHAR: case T_SHORT: case T_USHORT:
+    case T_INT: case T_UINT: case T_LONG: case T_ULONG: case T_LONGLONG:
+    case T_ULONGLONG: case T_FLOAT: case T_DOUBLE:
+      return v;
+    default:
+      Delete(v);
+      return 0;
+    }
   }
 
   /* Emit "<T> arg<N>; <in-typemap-body>" for parms that have an `in`
@@ -4125,9 +4150,9 @@ int WASM_JS::memberfunctionHandler(Node *n) {
   int idx = next_index(member_overload_counts, mname);
   String *swig_name = NewStringf("swig_%s_%s_%d", cmangle, mname, idx);
 
+  /* self is never const, as in the other targets: C++ then calls the
+     non-const overload where a const one has the same parameters */
   String *self_q = NewString("");
-  String *q = Getattr(n, "qualifier");
-  if (q && Strstr(q, "const")) Printf(self_q, "const ");
   name_parms(p);
   String *decls = parm_decls(p);
   String *args  = parm_args(p);
