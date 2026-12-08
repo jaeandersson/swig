@@ -188,6 +188,20 @@ SWIG_WASMJS_ConvertPtrAndOwn(EM_VAL obj, void **pptr, swig_type_info *type,
   return SWIG_OK;
 }
 
+/* self of a method: the proxy's pointer, cast from its class to the declaring one; 0 if unrelated */
+SWIGRUNTIME void *
+SWIG_WASMJS_CastSelf(void *raw, swig_type_info *from, swig_type_info *to) {
+  if (!raw || !from) return 0;
+  if (from == to || !to) return raw;
+  for (swig_cast_info *cast = to->cast; cast && cast->type; ++cast) {
+    if (cast->type == from) {
+      int newmemory = 0;
+      return cast->converter ? cast->converter(raw, &newmemory) : raw;
+    }
+  }
+  return 0;
+}
+
 SWIGRUNTIME int
 SWIG_WASMJS_ConvertPtr(EM_VAL obj, void **pptr, swig_type_info *type, int flags) {
   return SWIG_WASMJS_ConvertPtrAndOwn(obj, pptr, type, flags, 0);

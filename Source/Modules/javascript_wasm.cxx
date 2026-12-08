@@ -2878,7 +2878,7 @@ int WASM_JS::top(Node *n) {
      and the SWIG_fail error-readback pair (defined in javascriptrun.swg).
      The dispatcher / call-site emitters reference the latter to surface
      C++-side typemap-conversion failures as JS exceptions. */
-  Printf(f_out_exports, "_malloc\n_free\n_swig_last_error_code\n_swig_last_error_msg\n");
+  Printf(f_out_exports, "_malloc\n_free\n_swig_last_error_code\n_swig_last_error_msg\n_swig_type_ptr\n");
 
   /* Shared sentinel that lets derived ctors pass a pre-allocated ptr up to
      their base ctor through super(), avoiding double-allocation. */
@@ -2898,6 +2898,7 @@ int WASM_JS::top(Node *n) {
      unboxes it, no JS-side rewrap required. */
   Printf(f_js_pre,
     "  const __unwrap      = a => M.__swig_take_handle(a);\n"
+    "  const __ti = n => { const l = M.lengthBytesUTF8(n) + 1, p = M._malloc(l); M.stringToUTF8(n, p, l); const t = M._swig_type_ptr(p); M._free(p); return t; };\n"
     "  const __from_handle = h => M.__swig_release_handle(h);\n"
     "  const __unwrap_args = (...args) => args.map(__unwrap);\n"
     "  // 64-bit integers are numbers: exact up to 2^53, the limits as -Infinity / Infinity\n"
@@ -3275,6 +3276,7 @@ int WASM_JS::top(Node *n) {
      where $descriptor(...) isn't available.  Linear scan; callers
      cache in a function-local static. */
   Printf(f_cpp_wrappers,
+    "EMSCRIPTEN_KEEPALIVE swig_type_info* swig_type_ptr(const char* name) { return SWIG_TypeQuery(name); }\n"
     "SWIGRUNTIME swig_type_info* SWIG_WASMJS_LookupByJsName(const char* js_name) {\n"
     "  if (!js_name) return 0;\n"
     "  for (size_t i = 0; i < swig_module.size; ++i) {\n"
@@ -4026,13 +4028,14 @@ int WASM_JS::classHandler(Node *n) {
     String *swig_tag = SwigType_manglestr(ptr_t);
     Printf(f_js_classes,
       "  %s.prototype._swig_type = '%s';\n"
+      "  %s.prototype._swig_ti = __ti('%s');\n"
       /* Standard JS string/inspect hooks: forward to the wrapped C++
          str() repr when present.  Generic (any class exposing str());
          no language-specific knowledge here. */
       "  if (!Object.prototype.hasOwnProperty.call(%s.prototype, 'toString'))\n"
       "    %s.prototype.toString = function () { return (typeof this.str === 'function') ? this.str() : Object.prototype.toString.call(this); };\n"
       "  %s.prototype[Symbol.for('nodejs.util.inspect.custom')] = function () { return this.toString(); };\n",
-      class_jsname, swig_tag, class_jsname, class_jsname, class_jsname);
+      class_jsname, swig_tag, class_jsname, swig_tag, class_jsname, class_jsname, class_jsname);
     /* Record `swig_tag -> JS class name` so top() can emit a static
        table that SWIG_WASMJS_init_cast_chains uses to wire
        swig_type_info::clientdata.  Once clientdata is set,
@@ -4287,22 +4290,18 @@ int WASM_JS::memberfunctionHandler(Node *n) {
      no cast-chain conversion but the wrapper still works.  Cache the
      descriptor in a function-local static so each wrapper pays the
      hash lookup only on the first call. */
+  /* self: the proxy's pointer and the descriptor of its class (JS prototype _swig_ti),
+     cast to the declaring class through the cast table */
   Printf(class_cpp_section,
-    "EMSCRIPTEN_KEEPALIVE %s %s(EM_VAL self_handle%s%s) {\n"
+    "EMSCRIPTEN_KEEPALIVE %s %s(void* self_raw, swig_type_info* self_ti%s%s) {\n"
     "  static swig_type_info* __self_ti = SWIG_TypeQuery(\"%s\");\n"
-    "  %s%s* self = 0;\n"
-    "  {\n"
-    "    void* _self_raw = 0;\n"
-    "    if (!SWIG_IsOK(SWIG_ConvertPtr(self_handle, &_self_raw, __self_ti, 0))) "
-        "SWIG_exception_fail(SWIG_TypeError, \"self conversion failed\");\n"
-    "    self = static_cast<%s%s*>(_self_raw);\n"
-    "  }\n"
+    "  %s%s* self = static_cast<%s%s*>(SWIG_WASMJS_CastSelf(self_raw, self_ti, __self_ti));\n"
+    "  if (!self) SWIG_exception_fail(SWIG_TypeError, \"self conversion failed\");\n"
     "%s}\n",
     ret_t, swig_name,
     Len(decls) > 0 ? ", " : "", decls,
     self_mangled,
-    self_q, class_cname,
-    self_q, class_cname,
+    self_q, class_cname, self_q, class_cname,
     body);
   Delete(self_ptr_t);
   Delete(self_mangled);
@@ -4360,7 +4359,7 @@ int WASM_JS::memberfunctionHandler(Node *n) {
        prologue (`const aN = <C++-default>;` for N >= trunc).  Same
        pattern as staticmemberfunctionHandler. */
     String *defaults_prologue = build_defaults_prologue(p, trunc);
-    String *body_full = emit_js_body(p, rt, swig_name, "__unwrap(this)");
+    String *body_full = emit_js_body(p, rt, swig_name, "this._ptr, this._swig_ti");
     String *body_with_defaults = NewStringf("%s%s",
         Char(defaults_prologue), Char(body_full));
     Setattr(entry, "js_body", body_with_defaults);
