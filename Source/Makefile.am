@@ -58,6 +58,7 @@ eswig_SOURCES =	CParse/cscanner.c		\
 		Modules/interface.cxx		\
 		Modules/java.cxx		\
 		Modules/javascript.cxx		\
+		Modules/javascript_wasm.cxx	\
 		Modules/lang.cxx		\
 		Modules/lua.cxx			\
 		Modules/main.cxx		\
@@ -78,7 +79,6 @@ eswig_SOURCES =	CParse/cscanner.c		\
 		Modules/utils.cxx		\
 		Modules/xml.cxx			\
 		Modules/embind.cxx		\
-		Modules/wasm_js.cxx		\
 		Modules/julia.cxx		\
 		Modules/rust.cxx		\
 		Modules/dotnet.cxx		\

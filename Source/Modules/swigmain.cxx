@@ -46,7 +46,6 @@ extern "C" {
   Language *swig_tcl(void);
   Language *swig_xml(void);
   Language *swig_embind(void);
-  Language *swig_wasm_js(void);
   Language *swig_julia(void);
   Language *swig_rust(void);
   Language *swig_dotnet(void);
@@ -64,7 +63,6 @@ static TargetLanguageModule modules[] = {
   {"-csharp", swig_csharp, "C#", Supported},
   {"-d", swig_d, "D", Supported},
   {"-embind", swig_embind, "Emscripten Embind C++ bindings", Experimental},
-  {"-wasm-js", swig_wasm_js, "Raw WebAssembly + JavaScript wrapper (no Embind)", Experimental},
   {"-julia", swig_julia, "Julia (flat C ABI + ccall module)", Experimental},
   {"-rust", swig_rust, "Rust", Experimental},
   {"-dotnet", swig_dotnet, ".NET (C# guest values)", Experimental},

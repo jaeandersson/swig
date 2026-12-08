@@ -314,6 +314,7 @@ JSEmitter *swig_javascript_create_JSCEmitter();
 JSEmitter *swig_javascript_create_V8Emitter();
 JSEmitter *swig_javascript_create_NodeJSEmitter();
 JSEmitter *swig_javascript_create_NAPIEmitter();
+Language *swig_javascript_create_WasmLanguage();
 
 /**********************************************************************
  * JAVASCRIPT: SWIG module implementation
@@ -539,6 +540,8 @@ Javascript Options (available with -javascript)\n\
      -v8                    - creates a v8 extension \n\
      -node                  - creates a node.js extension \n\
      -napi                  - creates a NAPI extension \n\
+     -wasm                  - creates an Emscripten WebAssembly module (experimental) \n\
+     -stubs                 - generates TypeScript declarations (-wasm only) \n\
      -debug-codetemplates   - generates information about the origin of code templates\n";
 
 /* ---------------------------------------------------------------------
@@ -629,7 +632,7 @@ void JAVASCRIPT::main(int argc, char *argv[]) {
     }
   default:
     {
-      Printf(stderr, "SWIG Javascript: Unknown engine. Please specify one of '-jsc', '-v8', '-node' or '-napi'.\n");
+      Printf(stderr, "SWIG Javascript: Unknown engine. Please specify one of '-jsc', '-v8', '-node', '-napi' or '-wasm'.\n");
       Exit(EXIT_FAILURE);
       break;
     }
@@ -649,6 +652,9 @@ void JAVASCRIPT::main(int argc, char *argv[]) {
  * ----------------------------------------------------------------------------- */
 
 static Language *new_swig_javascript() {
+  // The wasm engine is its own Language, so it is chosen before the instance exists
+  if (Swig_find_arg("-wasm"))
+    return swig_javascript_create_WasmLanguage();
   return new JAVASCRIPT();
 }
 

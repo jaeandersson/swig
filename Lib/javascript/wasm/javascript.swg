@@ -1,6 +1,6 @@
-/* wasm_js.swg
+/* javascript.swg
  *
- * Typemap library for the -wasm-js target. Uses SWIG's STANDARD typemap
+ * Typemap library for the -javascript -wasm engine. Uses SWIG's STANDARD typemap
  * names (in / out / freearg / ctype) so existing SWIG library files
  * (`Lib/typemaps/std_string.swg`, etc.) can be %include'd without
  * modification by users.
@@ -44,7 +44,7 @@
 // Matches the definitions in `<typemaps/swigtypemaps.swg>` (which we don't
 // %include because it would also drag in generic SWIGTYPE directorin/out
 // bodies targeting mxArray/PyObject signatures).  Calls `SWIG_DirOutFail` /
-// `SWIG_ErrorType` from `Lib/wasm_js/wasm_jsrun.swg`.
+// `SWIG_ErrorType` from `Lib/javascript/wasm/javascriptrun.swg`.
 #define %outfail_fmt(_type)            "in output value of type '"_type"'"
 #define %outnullref_fmt(_type)         "null reference " %outfail_fmt(_type)
 #define %default_code(code)            SWIG_ArgError(code)
@@ -61,16 +61,16 @@
 %}
 
 // Pull in the SWIG runtime: swigrun.swg (swig_type_info etc.) +
-// swigerrors.swg + wasm_jsrun.swg (SWIG_ConvertPtr / SWIG_NewPointerObj
+// swigerrors.swg + javascriptrun.swg (SWIG_ConvertPtr / SWIG_NewPointerObj
 // as identity casts).  The runtime block is emitted before the wrappers
-// in wasm_js.cxx::top().
-%include <wasm_jsruntime.swg>
+// in javascript_wasm.cxx::top().
+%include <javascriptruntime.swg>
 
 // Argout support: %append_output is invoked from `argout` typemap bodies
 // (e.g. an interface's `T &OUTPUT` typemap producing
 // `%append_output(swig::from(*$1))`).  For wasm-js we collect
 // outputs into a fixed-size local array `_argouts[]` declared by the
-// codegen in wasm_js.cxx::cpp_call_body; the wrapper packs them into
+// codegen in javascript_wasm.cxx::cpp_call_body; the wrapper packs them into
 // the return.  Single-output case: wrapper directly returns `_argouts[0]`
 // as `void*`.  Multi-output: wrapper returns a heap-allocated `void**`.
 %define %append_output(X)
@@ -78,15 +78,15 @@ _argouts[_argout_idx++] = (void*)(X);
 %enddef
 
 // %stub_* macros (python-target's stub-emission primitives) declared as
-// no-ops under -wasm-js -- the auto-generator in wasm_js.cxx picks
+// no-ops under -javascript -wasm -- the auto-generator in javascript_wasm.cxx picks
 // up `pystub_in`/`pystub_out` typemap attrs instead.  Loaded
 // unconditionally so an interface's %stub_alias_in / %stub_method calls
 // don't error out.
-%include <wasm_jsuserdir.swg>
+%include <javascriptuserdir.swg>
 
 // %jscode -- target-language code-injection alias, mirroring
 // `%pythoncode` / `%matlabcode`.  Routes to the global %insert("js")
-// slot today; see wasm_js.cxx's TODO about wiring it inside %extend
+// slot today; see javascript_wasm.cxx's TODO about wiring it inside %extend
 // blocks so a future `%extend Foo { %jscode %{ ... %} }` lands in the
 // emitted class body.  For now the syntactic alias still helps users
 // `grep` and conveys intent at the .i level.
@@ -94,7 +94,7 @@ _argouts[_argout_idx++] = (void*)(X);
 
 // Fragment-name machinery and the primitive SWIG_AsVal / SWIG_From
 // fragments (the swig::traits of std_common.i build on them).
-%include <wasm_jsprimtypes.swg>
+%include <javascriptprimtypes.swg>
 
 // ============================================================================
 // std::string
@@ -121,7 +121,7 @@ _argouts[_argout_idx++] = (void*)(X);
 // Multi-pattern + `(T m)` locals: GRAMMAR QUIRK — the (T m) only
 // attaches to the IMMEDIATELY PRECEDING pattern (per typemap_parm in
 // parser.y).  To get locals on BOTH patterns, repeat per pattern.
-// Then wasm_js.cxx::parm_prologue mangles `m` -> `m<argnum>` per
+// Then javascript_wasm.cxx::parm_prologue mangles `m` -> `m<argnum>` per
 // parm position so multi-string-arg methods don't collide.
 %typemap(in, tsstub_in="string") const std::string& (std::string m), std::string& (std::string m) %{
   m = std::string($input);
@@ -137,7 +137,7 @@ _argouts[_argout_idx++] = (void*)(X);
   }
 %}
 
-// Reference return: wasm_js.cxx's cpp_call_body declares `result` as
+// Reference return: javascript_wasm.cxx's cpp_call_body declares `result` as
 // `std::string*` (via SwigType_ltype), so $1 is `std::string*`.  Deref
 // before reading.
 %typemap(out, tsstub_out="string") const std::string&, std::string& %{
@@ -270,7 +270,7 @@ namespace swig {
 // Director (C++ <-> JS) typemaps for primitives.
 // ============================================================================
 //
-// Wire contract enforced by wasm_js.cxx::classDirectorMethod:
+// Wire contract enforced by javascript_wasm.cxx::classDirectorMethod:
 //
 //   directorin body  : ASSIGNS to `$input` (an `EM_VAL` local declared by
 //                      the language module) from `$1` (the C++ value).

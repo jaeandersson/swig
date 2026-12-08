@@ -1,6 +1,6 @@
-/* wasm_jsrun.swg -- wasm-js runtime glue.  Raw C++ included
+/* javascriptrun.swg -- wasm-js runtime glue.  Raw C++ included
    verbatim into the "runtime" slot of the generated wrapper via
-   %insert(runtime) "wasm_jsrun.swg".
+   %insert(runtime) "javascriptrun.swg".
 
    Defines the language-specific SWIG runtime entry points expected by
    the SWIG standard typemap library.  Mirrors matlabrun.swg but
@@ -46,7 +46,7 @@ SWIGINTERN void SWIG_WASMJS_set_error(int code, const char *msg) {
 }
 
 /* The wrappers emit a `fail:` label after the regular return path
-   (wasm_js.cxx::cpp_call_body).  goto-driven fast exit on conversion
+   (javascript_wasm.cxx::cpp_call_body).  goto-driven fast exit on conversion
    failure; the JS dispatcher checks _swig_last_error_code() after each
    call and throws. */
 #define SWIG_fail                                       goto fail
@@ -95,7 +95,7 @@ SWIGRUNTIMEINLINE bool SWIG_WASMJS_IsWrapped(const emscripten::val& v) {
 
 /* Phase 3.2: cast-chain + types-array init lives in the wrappers block,
    wired up eagerly via a static-constructor object emitted by
-   wasm_js.cxx.  No forward declaration needed here -- the wrappers
+   javascript_wasm.cxx.  No forward declaration needed here -- the wrappers
    block doesn't reach back into this runtime header. */
 
 /* Val-based ConvertPtr.  $input arrives as an EM_VAL handle for a JS
@@ -265,7 +265,7 @@ EMSCRIPTEN_BINDINGS(swig_wasmjs_runtime) {
 /* SWIG_ErrorType + SWIG_DirOutFail: dependencies of `%dirout_fail`, which
    the standard directorin/directorout typemap bodies expand to.
    Matches the body matlab/python use, just with our own DirectorTypeMismatchException
-   declared in `Lib/wasm_js/director.swg`.  We define these in the runtime
+   declared in `Lib/javascript/wasm/director.swg`.  We define these in the runtime
    header (rather than %include-ing `<typemaps/swigtypemaps.swg>`) so the
    wasm-js target stays lean -- the standard SWIGTYPE directorin/out bodies
    in swigtypemaps.swg target generic mxArray/PyObject signatures and we'd
@@ -291,7 +291,7 @@ SWIGRUNTIME const char* SWIG_ErrorType(int code) {
 #define SWIG_DirOutFail(code, msg) \
   Swig::DirectorTypeMismatchException::raise(SWIG_ErrorType(code), msg)
 
-/* Forward decl: definition emitted by wasm_js.cxx::top() alongside
+/* Forward decl: definition emitted by javascript_wasm.cxx::top() alongside
    the swig_js_classes[] table (needs swig_type_initial[] which lives
    in the wrappers section, declared later in the generated .cpp). */
 SWIGRUNTIME swig_type_info* SWIG_WASMJS_LookupByJsName(const char* js_name);

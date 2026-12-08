@@ -65,6 +65,21 @@ int Swig_check_marked(int n) {
 }
 
 /* -----------------------------------------------------------------------------
+ * Swig_find_arg()
+ *
+ * Returns the index of the first argument equal to name, or 0 if not present.
+ * ----------------------------------------------------------------------------- */
+
+int Swig_find_arg(const char *name) {
+  int i;
+  for (i = 1; i < numargs; i++) {
+    if (args[i] && strcmp(args[i], name) == 0)
+      return i;
+  }
+  return 0;
+}
+
+/* -----------------------------------------------------------------------------
  * Swig_check_options()
  * 
  * Checkers for unprocessed command line options and errors.

@@ -1,5 +1,5 @@
 /* -----------------------------------------------------------------------------
- * wasm_js.cxx
+ * javascript_wasm.cxx
  *
  * SWIG language module that generates a TWO-FILE WebAssembly+JavaScript
  * binding for a C++ API, without depending on Emscripten Embind:
@@ -22,14 +22,15 @@
 #include <ctype.h>  /* isalnum (cpp_to_ts: drop X:: qualified prefixes) */
 
 static const char *usage = "\
-WebAssembly+JS Options (use with -wasm-js):\n\
-  -stubs       Emit TypeScript .d.ts declarations alongside .js/.cpp\n";
+Javascript wasm engine options (use with -javascript -wasm)\n\
+     -stubs                 - generates TypeScript declarations alongside the .js proxies\n\
+\n";
 
 /* TypeScript stub generation -- mirrors python.cxx's -stubs/.pyi system.
    When `stubs=1`, top() opens a `.d.ts` output file, registers the
    "stubs" file slot, and the per-handler stubEmit*() helpers append
    `declare function` / `class { ... }` signatures.  Off by default;
-   user opts in via `swig -wasm-js -stubs`. */
+   user opts in via `swig -javascript -wasm -stubs`. */
 static int stubs = 0;
 static File *f_stubs_dts = 0;           /* .d.ts output file */
 static String *f_stubs = 0;             /* current receiving buffer */
@@ -67,7 +68,7 @@ public:
       ts_alias_in_set(0),
       ts_alias_out_set(0),
       class_has_base(false) {
-    /* Phase 4.3: director-language support active.  Lib/wasm_js/director.swg
+    /* Phase 4.3: director-language support active.  Lib/javascript/wasm/director.swg
        provides Swig::Director (EM_VAL handle holder) + exception classes.
        classDirectorInit/End/Constructor/DefaultConstructor below emit a
        well-formed SwigDirector_<C> class.  classDirectorMethod NOT yet
@@ -1495,7 +1496,7 @@ protected:
     }
 
     /* Primitives.  64-bit integers are int64 (a number; arguments also take a
-       bigint: the int64 / _int64 aliases of wasm_js.swg). */
+       bigint: the int64 / _int64 aliases of javascript.swg). */
     if (Strcmp(cpp, "bool")        == 0) { Delete(cpp); return NewString("boolean"); }
     if (Strcmp(cpp, "int")         == 0) { Delete(cpp); return NewString("number");  }
     if (Strcmp(cpp, "double")      == 0) { Delete(cpp); return NewString("number");  }
@@ -1619,7 +1620,7 @@ protected:
      The interface populates the alias tables via `%insert("ts_alias_in")`
      and `%insert("ts_alias_out")` lines of the form `NAME\n` (one
      identifier per line); see the `%ts_alias_in` / `%ts_alias_out`
-     macros in Lib/wasm_js/wasm_jsuserdir.swg. */
+     macros in Lib/javascript/wasm/javascriptuserdir.swg. */
   Hash *ts_alias_in_set;
   Hash *ts_alias_out_set;
 
@@ -2107,8 +2108,8 @@ protected:
   }
 
   /* Emit each parm's argout typemap body, with $1 substituted to the
-     parm's lname.  Bodies use the SWIGWASMJS %append_output expansion
-     (defined in wasm_js.swg) which writes into _argouts. */
+     parm's lname.  Bodies use the SWIG_JAVASCRIPT_WASM %append_output expansion
+     (defined in javascript.swg) which writes into _argouts. */
   String *emit_argout_bodies(ParmList *p) {
     Swig_typemap_attach_parms("argout", p, 0);
     String *out = NewString("");
@@ -2191,7 +2192,7 @@ protected:
     Delete(prologue);
 
     /* Argout handling: count, declare a fixed-size slot array, emit the
-       per-parm `argout` body (uses wasm_js.swg's %append_output macro
+       per-parm `argout` body (uses javascript.swg's %append_output macro
        that writes into _argouts via _argout_idx). */
     int n_argouts = count_argouts(p);
     if (n_argouts > 0) {
@@ -2296,7 +2297,7 @@ protected:
          JS owns the lifetime, return the pointer.  Matches matlab's
          standard SWIGTYPE-out lowering (`new T(result)`).  Works with
          SwigValueWrapper<T> result via its `operator T&()`.  We can't
-         provide this via a `%typemap(out) SWIGTYPE` in wasm_js.swg
+         provide this via a `%typemap(out) SWIGTYPE` in javascript.swg
          because SWIG resolves typedefs (an integer typedef -> long long) before
          matching and SWIGTYPE would shadow registered primitive-typedef
          `(out)` typemaps. */
@@ -2510,7 +2511,7 @@ int WASM_JS::classDirectorDefaultConstructor(Node *n) {
    `%typemap(directorin)` / `%typemap(directorout)` in your `.i` file,
    not patching this module.  Bodies for an interface's own classes
    live in its .i file; primitive bridges (bool, integers, double,
-   std::string, void) live in Lib/wasm_js/wasm_js.swg.
+   std::string, void) live in Lib/javascript/wasm/javascript.swg.
 
    Wire format expected by the emitted glue:
      - directorin body: ASSIGNS to `$input` an EM_VAL (the wasm-js wire
@@ -2730,7 +2731,12 @@ int WASM_JS::classDirectorMethod(Node *n, Node *parent, String *super) {
 void WASM_JS::main(int argc, char *argv[]) {
   for (int i = 1; i < argc; ++i) {
     if (!argv[i]) continue;
-    if (strcmp(argv[i], "-help") == 0) {
+    if (strcmp(argv[i], "-wasm") == 0) {
+      Swig_mark_arg(i);
+    } else if (strcmp(argv[i], "-jsc") == 0 || strcmp(argv[i], "-v8") == 0 || strcmp(argv[i], "-node") == 0 || strcmp(argv[i], "-napi") == 0) {
+      Printf(stderr, "SWIG Javascript: Only one engine can be specified at a time.\n");
+      Exit(EXIT_FAILURE);
+    } else if (strcmp(argv[i], "-help") == 0) {
       fputs(usage, stdout);
     } else if (strcmp(argv[i], "-stubs") == 0) {
       stubs = 1;
@@ -2742,9 +2748,10 @@ void WASM_JS::main(int argc, char *argv[]) {
       Swig_mark_arg(i);
     }
   }
-  SWIG_library_directory("wasm_js");
-  Preprocessor_define("SWIGWASMJS 1", 0);
-  SWIG_config_file("wasm_js.swg");
+  SWIG_library_directory("javascript/wasm");
+  Preprocessor_define("SWIG_JAVASCRIPT_WASM 1", 0);
+  Preprocessor_define("SWIGJAVASCRIPT 1", 0);
+  SWIG_config_file("javascript.swg");
   allow_overloading();
 }
 
@@ -2809,7 +2816,7 @@ int WASM_JS::top(Node *n) {
        the corresponding stub-position by ts_apply_aliases().  The
        interface drives this via the
        %ts_alias_in / %ts_alias_out macros in
-       Lib/wasm_js/wasm_jsuserdir.swg. */
+       Lib/javascript/wasm/javascriptuserdir.swg. */
     String *f_ts_alias_in  = NewString("");
     String *f_ts_alias_out = NewString("");
     Swig_register_filebyname("ts_alias_in",  f_ts_alias_in);
@@ -2838,7 +2845,7 @@ int WASM_JS::top(Node *n) {
      end of top(). */
   Swig_register_filebyname("js", f_js_user);
 
-  /* Splice Lib/wasm_js/director.swg into f_cpp_runtime so generated
+  /* Splice Lib/javascript/wasm/director.swg into f_cpp_runtime so generated
      SwigDirector_<C> classes can reference Swig::Director.  Done
      after f_cpp_runtime is allocated and before the SWIG core fills
      it via %insert(runtime). */
@@ -2847,8 +2854,8 @@ int WASM_JS::top(Node *n) {
   }
 
   /* Standard SWIG file-slot wiring (matches matlab.cxx ordering).
-     "runtime" receives swigrun.swg + wasm_jsrun.swg via %insert(runtime)
-     from Lib/wasm_js/wasm_jsruntime.swg.  "header" gathers user
+     "runtime" receives swigrun.swg + javascriptrun.swg via %insert(runtime)
+     from Lib/javascript/wasm/javascriptruntime.swg.  "header" gathers user
      %{...%} blocks.  "wrapper" is the main accumulator for per-class /
      per-function generated wrappers — but wasm-js generates wrappers
      itself into f_cpp_wrappers via the handlers below, so the wrapper
@@ -2868,7 +2875,7 @@ int WASM_JS::top(Node *n) {
   Swig_register_filebyname("director_h", f_directors_h);
 
   /* Always-on runtime exports: malloc/free for JS-side buffer alloc,
-     and the SWIG_fail error-readback pair (defined in wasm_jsrun.swg).
+     and the SWIG_fail error-readback pair (defined in javascriptrun.swg).
      The dispatcher / call-site emitters reference the latter to surface
      C++-side typemap-conversion failures as JS exceptions. */
   Printf(f_out_exports, "_malloc\n_free\n_swig_last_error_code\n_swig_last_error_msg\n");
@@ -2882,7 +2889,7 @@ int WASM_JS::top(Node *n) {
      Class-typed parameters and returns flow as EM_VAL handles -- i32
      indices into Embind's value table.  __unwrap converts a JS proxy
      instance (which carries `_ptr`) to an EM_VAL via the embind
-     translator `__swig_take_handle` (registered by wasm_jsrun.swg).
+     translator `__swig_take_handle` (registered by javascriptrun.swg).
      __from_handle is the reverse for returns: pulls the JS-side value
      back out of an EM_VAL via `__swig_release_handle`.  Since
      SWIG_WASMJS_NewPointerObj now consults swig_type_info::clientdata
@@ -3212,7 +3219,7 @@ int WASM_JS::top(Node *n) {
   emit_probe_wrappers();
   emit_typecheck_probe_wrappers();
 
-  /* Phase 3.2: cast-chain init.  Forward-declared in wasm_jsrun.swg;
+  /* Phase 3.2: cast-chain init.  Forward-declared in javascriptrun.swg;
      defined here, after swig_type_initial / swig_cast_initial are
      declared by SwigType_emit_type_table.  We don't call
      SWIG_InitializeModule (no multi-module support, no sort/hash
@@ -3333,7 +3340,7 @@ int WASM_JS::top(Node *n) {
      SwigDirector_<C> classes are visible to any per-class glue but the
      EMSCRIPTEN_KEEPALIVE wrappers themselves stay C-linkage. */
   Printf(f_out_cpp,
-    "// Generated by SWIG -wasm-js (NO Embind).  Do not edit.\n\n"
+    "// Generated by SWIG -javascript -wasm.  Do not edit.\n\n"
     "#include <emscripten.h>\n"
     "#include <cstdlib>\n"
     "#include <cstring>\n"
@@ -3359,7 +3366,7 @@ int WASM_JS::top(Node *n) {
   }
 
   Printf(f_out_js,
-    "// Generated by SWIG -wasm-js (NO Embind).  Do not edit.\n"
+    "// Generated by SWIG -javascript -wasm.  Do not edit.\n"
     "//\n"
     "// Compile <name>.cpp with em++:\n"
     "//   em++ -O3 -fwasm-exceptions <name>.cpp libfoo.a \\\n"
@@ -3398,7 +3405,7 @@ int WASM_JS::top(Node *n) {
        to the module body before flushing to file. */
     stub_drain_free_fn_buckets();
     Printv(f_stubs_dts,
-      "// Generated by SWIG -wasm-js -stubs. Do not edit.\n\n",
+      "// Generated by SWIG -javascript -wasm -stubs. Do not edit.\n\n",
       NIL);
     if (f_stubs_module && Len(f_stubs_module) > 0)
       Printv(f_stubs_dts, f_stubs_module, NIL);
@@ -3634,7 +3641,7 @@ int WASM_JS::classHandler(Node *n) {
     Printf(ctor_js, "    constructor(...args) {\n");
     /* PRIVATE_CTOR called from M.__wrap_<C>(ptr, owns): set _ptr and
        FR-register when owns=1 (ownership-flag wiring -- see
-       wasm_jsrun.swg::SWIG_WASMJS_NewPointerObj).  Super-call uses
+       javascriptrun.swg::SWIG_WASMJS_NewPointerObj).  Super-call uses
        owns=0 so only this (most-derived) class's FR fires; letting
        every base register would double-free via virtual dtor. */
     if (class_has_base) {
@@ -4818,5 +4825,4 @@ int WASM_JS::enumvalueDeclaration(Node *n) {
   return Language::enumvalueDeclaration(n);
 }
 
-static Language *new_swig_wasm_js() { return new WASM_JS(); }
-extern "C" Language *swig_wasm_js(void) { return new_swig_wasm_js(); }
+Language *swig_javascript_create_WasmLanguage() { return new WASM_JS(); }

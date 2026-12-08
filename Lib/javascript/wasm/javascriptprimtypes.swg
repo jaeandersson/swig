@@ -1,12 +1,12 @@
-/* wasm_jsprimtypes.swg
+/* javascriptprimtypes.swg
  *
- * Primitive-type SWIG_AsVal/SWIG_From fragments for the -wasm-js target.
+ * Primitive-type SWIG_AsVal/SWIG_From fragments for the -javascript -wasm engine.
  *
  * Direct wasm-export ABI handles primitives in the typical call path;
  * SWIG_AsVal / SWIG_From are the conversions of JS values held as
  * EM_VAL handles (containers, variants, user typemaps).
  *
- * Companion to wasm_js.swg (top-level typemap library).
+ * Companion to javascript.swg (top-level typemap library).
  */
 
 // SWIG_AsVal_frag / SWIG_From_frag macros (SWIG-level, used in %fragment names).
@@ -15,7 +15,7 @@
 %include <typemaps/fragments.swg>
 
 // SWIG runtime macros (status codes, ownership flag).  SWIG_ConvertPtr
-// and SWIG_NewPointerObj live in wasm_jsrun.swg (with the proper
+// and SWIG_NewPointerObj live in javascriptrun.swg (with the proper
 // EM_VAL signatures) -- do NOT redefine them here.
 %{
 #ifndef SWIG_OK

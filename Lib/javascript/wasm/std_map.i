@@ -1,6 +1,6 @@
 // std::map: string keys from/to a plain JS object (own enumerable properties); other keys only wrapped
 
-%include <wasm_jscontainer.swg>
+%include <javascriptcontainer.swg>
 
 %fragment("StdMapTraits","header",fragment="StdSequenceTraits")
 {

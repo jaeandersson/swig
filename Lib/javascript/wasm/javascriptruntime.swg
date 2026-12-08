@@ -1,11 +1,11 @@
-/* wasm_jsruntime.swg -- inserts the SWIG runtime into the generated C++
+/* javascriptruntime.swg -- inserts the SWIG runtime into the generated C++
    output via the "runtime" file slot.  Mirrors matlabruntime.swg.
 
    The runtime is composed of:
      - swigrun.swg     core SWIG types (swig_type_info, swig_module_info,
                        SWIG_TypeCheck, SWIG_TypeCast, SWIG_TypeQueryModule, ...)
      - swigerrors.swg  SWIG_OK / SWIG_ERROR / error-code constants
-     - wasm_jsrun.swg wasm-specific SWIG_ConvertPtr / SWIG_NewPointerObj,
+     - javascriptrun.swg wasm-specific SWIG_ConvertPtr / SWIG_NewPointerObj,
                        SWIG_Error glue (no host runtime; JS proxy enforces
                        types, so these are mostly identity casts).
 
@@ -25,9 +25,9 @@
 
 %insert(runtime) "swigrun.swg";
 %insert(runtime) "swigerrors.swg";
-%insert(runtime) "wasm_jsrun.swg";
+%insert(runtime) "javascriptrun.swg";
 
-/* Note: director.swg is inserted from wasm_js.cxx::top() via
+/* Note: director.swg is inserted from javascript_wasm.cxx::top() via
    Swig_insert_file when Swig_directors_enabled() is true.  Same
    pattern matlab.cxx / python.cxx use. */
 

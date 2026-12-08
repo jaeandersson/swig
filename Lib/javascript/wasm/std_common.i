@@ -1,4 +1,4 @@
-%include <wasm_jsstdcommon.swg>
+%include <javascriptstdcommon.swg>
 
 // Traits for a primitive type with SWIG_AsVal and SWIG_From
 %define %traits_ptypen(Type...)

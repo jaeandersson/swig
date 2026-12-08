@@ -1,16 +1,16 @@
-/* wasm_jsuserdir.swg
+/* javascriptuserdir.swg
  *
  *  Compatibility shims for the python-target %stub_* macros (defined in
  *  Lib/python/pyuserdir.swg).  An interface drives stub emission via two
  *  channels:
  *    (1) Per-typemap `pystub_in=` / `pystub_out=` attributes -- consumed
- *        automatically by wasm_js.cxx::stub_emit_function via
+ *        automatically by javascript_wasm.cxx::stub_emit_function via
  *        pick_ts_stub() and converted to TypeScript.
  *    (2) Hand-written `%stub_method` / `%stub_func` / `%stub_attr` etc.
  *        invocations with Python-syntax bodies (`def name(...) -> ...`).
  *
  *  Channel (2) is python-only -- its bodies emit `def ... -> ...:` lines
- *  that aren't valid TypeScript.  Under -wasm-js we make them no-ops
+ *  that aren't valid TypeScript.  Under -javascript -wasm we make them no-ops
  *  so they don't pollute the .d.ts.  Auto-generated stubs from (1)
  *  cover the bulk of public API.
  *
@@ -18,7 +18,7 @@
  *  cross-language widening info (input-position unions, e.g.
  *  "Matrix = bool | int | Matrix | Sequence[float]").  We emit them into the
  *  same stubs_alias_in_table / stubs_alias_out_table file slots so
- *  wasm_js.cxx can pick them up in future via the resolveStub
+ *  javascript_wasm.cxx can pick them up in future via the resolveStub
  *  protocol -- but for now they're parked there unread. */
 
 #define %stubcode    %insert("stubs")

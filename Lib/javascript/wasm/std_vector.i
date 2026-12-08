@@ -1,6 +1,6 @@
 // std::vector: from a JS Array, typed array or wrapped vector; to a JS Array (also nested, in dicts)
 
-%include <wasm_jscontainer.swg>
+%include <javascriptcontainer.swg>
 
 %fragment("StdVectorTraits","header",fragment="StdSequenceTraits")
 %{
@@ -41,7 +41,7 @@
 //
 // Subset exposed: ctor, size, empty, clear, push_back, at (read-only).
 // Write-by-index is deliberately omitted to dodge the `%extend` codegen
-// gap in wasm_js.cxx (calls self->method() instead of substituting
+// gap in javascript_wasm.cxx (calls self->method() instead of substituting
 // the extend body).  Build vectors via push_back; for write access,
 // rebuild a fresh vector.
 
