@@ -7,7 +7,7 @@
 %fragment(SWIG_From_frag(bool),"header") {
 SWIGINTERNINLINE SwigRV*
 SWIG_From_dec(bool)(bool value) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_BOOL, 1, 1);
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_BOOL, 1, 1);
   v->i64[0] = value ? 1 : 0;
   return v;
 }
@@ -16,7 +16,7 @@ SWIG_From_dec(bool)(bool value) {
 %fragment(SWIG_AsVal_frag(bool),"header") {
 SWIGINTERN int
 SWIG_AsVal_dec(bool)(SwigRV *v, bool *val) {
-  if (!SWIG_Dotnet_IsScalar(v) || v->elem != SWIG_RV_BOOL) return SWIG_TypeError;
+  if (!SWIG_Guest_IsScalar(v) || v->elem != SWIG_RV_BOOL) return SWIG_TypeError;
   if (val) *val = v->i64[0] != 0;
   return SWIG_OK;
 }
@@ -27,7 +27,7 @@ SWIG_AsVal_dec(bool)(SwigRV *v, bool *val) {
 %fragment(SWIG_From_frag(long long),"header") {
 SWIGINTERNINLINE SwigRV*
 SWIG_From_dec(long long)(long long value) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_I64, 1, 1);
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_I64, 1, 1);
   v->i64[0] = value;
   return v;
 }
@@ -36,7 +36,7 @@ SWIG_From_dec(long long)(long long value) {
 %fragment(SWIG_AsVal_frag(long long),"header") {
 SWIGINTERN int
 SWIG_AsVal_dec(long long)(SwigRV *v, long long *val) {
-  if (!SWIG_Dotnet_IsScalar(v) || v->elem != SWIG_RV_I64) return SWIG_TypeError;
+  if (!SWIG_Guest_IsScalar(v) || v->elem != SWIG_RV_I64) return SWIG_TypeError;
   if (val) *val = v->i64[0];
   return SWIG_OK;
 }
@@ -95,7 +95,7 @@ SWIG_AsVal_dec(unsigned long)(SwigRV *v, unsigned long *val) {
 %fragment(SWIG_From_frag(double),"header") {
 SWIGINTERNINLINE SwigRV*
 SWIG_From_dec(double)(double value) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_F64, 1, 1);
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_F64, 1, 1);
   v->f64[0] = value;
   return v;
 }
@@ -104,8 +104,8 @@ SWIG_From_dec(double)(double value) {
 %fragment(SWIG_AsVal_frag(double),"header") {
 SWIGINTERN int
 SWIG_AsVal_dec(double)(SwigRV *v, double *val) {
-  if (!SWIG_Dotnet_IsScalar(v) || v->elem == SWIG_RV_BOOL) return SWIG_TypeError;
-  if (val) *val = SWIG_Dotnet_ScalarF64(v);
+  if (!SWIG_Guest_IsScalar(v) || v->elem == SWIG_RV_BOOL) return SWIG_TypeError;
+  if (val) *val = SWIG_Guest_ScalarF64(v);
   return SWIG_OK;
 }
 }
@@ -133,6 +133,6 @@ SWIG_AsCharPtrAndSize(SwigRV *v, char** cptr, size_t* psize, int *alloc) {
 %fragment("SWIG_FromCharPtrAndSize","header",fragment="SWIG_pchar_descriptor") {
 SWIGINTERNINLINE SwigRV*
 SWIG_FromCharPtrAndSize(const char* carray, size_t size) {
-  return SWIG_Dotnet_NewStr(carray ? carray : "", carray ? size : 0);
+  return SWIG_Guest_NewStr(carray ? carray : "", carray ? size : 0);
 }
 }

@@ -11,10 +11,7 @@
 
 %insert(runtime) "swigrun.swg";
 %insert(runtime) "swigerrors.swg";
-%insert(runtime) "dotnetrun.swg";
+%insert(runtime) "guest/guestrun.swg";
 
 %insert(initbeforefunc) "swiginit.swg"
-%insert(initbeforefunc) "dotnetapi.swg"
-
-/* C# side of the runtime, spliced into the generated .cs */
-%insert(csruntime) "csrun.cs"
+%insert(initbeforefunc) "guest/guestapi.swg"

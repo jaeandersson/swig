@@ -6,8 +6,13 @@
 
 %include <typemaps/swigmacros.swg>
 %include <typemaps/fragments.swg>
-%include <rustruntime.swg>
-%include <rusttypemaps.swg>
+%insert(runtime) %{
+#define SWIG_GUEST_NIL_NAME "None"
+%}
+%include <guest/guestruntime.swg>
+/* Rust side of the runtime, spliced into the generated .rs */
+%insert(rustruntime) "rustrun.rs"
+%include <guest/guesttypemaps.swg>
 %include <rustkw.swg>
 
 %define %docstring %feature("docstring") %enddef

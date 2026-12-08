@@ -53,7 +53,7 @@ pub mod rt {
         pub fn swig_rv_new_sparse(rows: i64, cols: i64, colind: *const i64, row: *const i64, data: *const f64) -> *mut SwigRV;
         pub fn swig_rv_new_str(s: *const c_char, n: usize) -> *mut SwigRV;
         pub fn swig_rv_new_base() -> *mut SwigRV;
-        pub fn swig_rv_new_err(s: *const c_char, n: usize) -> *mut SwigRV;
+        pub fn swig_rv_new_err(s: *const c_char, n: usize, cancelled: c_int) -> *mut SwigRV;
         pub fn swig_rv_new_list(n: usize) -> *mut SwigRV;
         pub fn swig_rv_list_set(l: *mut SwigRV, i: usize, item: *mut SwigRV);
         pub fn swig_rv_new_dict() -> *mut SwigRV;
@@ -1195,7 +1195,7 @@ pub mod rt {
                     "panic".to_string()
                 };
                 let msg = format!("Rust {}() panicked: {}", method, msg);
-                swig_rv_new_err(msg.as_ptr() as *const c_char, msg.len())
+                swig_rv_new_err(msg.as_ptr() as *const c_char, msg.len(), 0)
             }
         }
     }

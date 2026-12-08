@@ -1,7 +1,7 @@
 /* -----------------------------------------------------------------------------
- * dotnetapi.swg
+ * guestapi.swg
  *
- * extern "C" API through which the generated C# code builds, inspects and
+ * extern "C" API through which the generated host code builds, inspects and
  * frees SwigRV guest values, plus the error state of the last call.
  * ----------------------------------------------------------------------------- */
 
@@ -14,17 +14,17 @@ SWIGEXPORT void swig_rv_free(SwigRV *v) { delete v; }
 
 SWIGEXPORT SwigRV* swig_rv_new_nil() { return new SwigRV(); }
 SWIGEXPORT SwigRV* swig_rv_new_f64(long long rows, long long cols, const double *data) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_F64, rows, cols);
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_F64, rows, cols);
   if (data && rows * cols != 0) memcpy(&v->f64[0], data, rows * cols * sizeof(double));
   return v;
 }
 SWIGEXPORT SwigRV* swig_rv_new_i64(long long rows, long long cols, const long long *data) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_I64, rows, cols);
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_I64, rows, cols);
   if (data && rows * cols != 0) memcpy(&v->i64[0], data, rows * cols * sizeof(long long));
   return v;
 }
 SWIGEXPORT SwigRV* swig_rv_new_bool(long long rows, long long cols, const unsigned char *data) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_BOOL, rows, cols);
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_BOOL, rows, cols);
   for (long long k = 0; k < rows * cols; ++k) v->i64[k] = data[k] ? 1 : 0;
   return v;
 }
@@ -41,26 +41,26 @@ SWIGEXPORT SwigRV* swig_rv_new_sparse(long long rows, long long cols, const long
   v->f64.assign(data, data + nnz);
   return v;
 }
-SWIGEXPORT SwigRV* swig_rv_new_str(const char *s, size_t n) { return SWIG_Dotnet_NewStr(s, n); }
+SWIGEXPORT SwigRV* swig_rv_new_str(const char *s, size_t n) { return SWIG_Guest_NewStr(s, n); }
 /* Director results: run the C++ implementation, or fail with a message */
 SWIGEXPORT SwigRV* swig_rv_new_base() { SwigRV *v = new SwigRV(); v->kind = SWIG_RV_BASE; return v; }
 SWIGEXPORT SwigRV* swig_rv_new_err(const char *s, size_t n, int cancelled) {
-  SwigRV *v = SWIG_Dotnet_NewStr(s, n);
+  SwigRV *v = SWIG_Guest_NewStr(s, n);
   v->kind = SWIG_RV_ERR;
   v->cancelled = cancelled != 0;
   return v;
 }
-SWIGEXPORT SwigRV* swig_rv_new_list(size_t n) { return SWIG_Dotnet_NewList(n); }
+SWIGEXPORT SwigRV* swig_rv_new_list(size_t n) { return SWIG_Guest_NewList(n); }
 /* Takes ownership of item */
 SWIGEXPORT void swig_rv_list_set(SwigRV *l, size_t i, SwigRV *item) { delete l->items[i]; l->items[i] = item; }
-SWIGEXPORT SwigRV* swig_rv_new_dict() { return SWIG_Dotnet_NewDict(); }
+SWIGEXPORT SwigRV* swig_rv_new_dict() { return SWIG_Guest_NewDict(); }
 /* Takes ownership of item */
 SWIGEXPORT void swig_rv_dict_push(SwigRV *d, const char *key, size_t n, SwigRV *item) {
   d->keys.push_back(std::string(key, n));
   d->items.push_back(item);
 }
-SWIGEXPORT SwigRV* swig_rv_new_f64_buffer(double *p, long long n) { return SWIG_Dotnet_NewF64Buffer(p, n); }
-SWIGEXPORT SwigRV* swig_rv_new_ptr(void *ptr, swig_type_info *type, int own) { return SWIG_Dotnet_NewPointerObj(ptr, type, own ? SWIG_POINTER_OWN : 0); }
+SWIGEXPORT SwigRV* swig_rv_new_f64_buffer(double *p, long long n) { return SWIG_Guest_NewF64Buffer(p, n); }
+SWIGEXPORT SwigRV* swig_rv_new_ptr(void *ptr, swig_type_info *type, int own) { return SWIG_Guest_NewPointerObj(ptr, type, own ? SWIG_POINTER_OWN : 0); }
 SWIGEXPORT SwigRV* swig_rv_new_fun(void *ctx, swig_rv_invoke_t invoke, swig_rv_drop_t drop) {
   SwigRV *v = new SwigRV();
   v->kind = SWIG_RV_FUN;
@@ -96,7 +96,7 @@ SWIGEXPORT void swig_rv_disown(SwigRV *v) { v->own = 0; }
 SWIGEXPORT void* swig_rv_cast_ptr(SwigRV *v, swig_type_info *type) {
   void *p = 0;
   if (!v || v->kind != SWIG_RV_PTR) return 0;
-  if (!SWIG_IsOK(SWIG_Dotnet_ConvertPtrAndOwn(v, &p, type, 0, 0))) return 0;
+  if (!SWIG_IsOK(SWIG_Guest_ConvertPtrAndOwn(v, &p, type, 0, 0))) return 0;
   return p;
 }
 /* Lookup by mangled name (_p_Foo) or by C++ name (Foo *) */

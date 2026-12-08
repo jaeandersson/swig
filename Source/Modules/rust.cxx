@@ -9,7 +9,7 @@
  * rust.cxx
  *
  * Rust language module for SWIG.  Values cross the C ABI as guest values
- * (SwigRV*, see Lib/rust/rustrun.swg), the C++ side dispatches overloads as
+ * (SwigRV*, see Lib/guest/guestrun.swg), the C++ side dispatches overloads as
  * in the MATLAB module, and a .rs file with FFI declarations, raw calls and
  * class proxies is generated next to the C++ wrapper.
  * ----------------------------------------------------------------------------- */
@@ -246,7 +246,7 @@ int RUST::top(Node *n) {
   Language::top(n);
 
   if (Swig_directors_enabled())
-    Swig_insert_file("director.swg", f_runtime);
+    Swig_insert_file("guest/director.swg", f_runtime);
 
   SwigType_emit_type_table(f_runtime, f_wrappers);
 
@@ -641,7 +641,7 @@ int RUST::functionWrapper(Node *n) {
     Swig_prototype(n, protoType, "style_error");
     Printf(protoType, "\\n\"\n");
     Printf(f->code, "if (SWIG_lasterror_code == SWIG_TypeError) {\n");
-    Printf(f->code, "std::string type_name = SWIG_Rust_ArgsTypeDesc(argc, argv);\n");
+    Printf(f->code, "std::string type_name = SWIG_Guest_ArgsTypeDesc(argc, argv);\n");
     Printf(f->code, "SWIG_Error_Format(SWIG_RuntimeError, \"No matching function for overload function '%s'.\"\n", Getattr(n, "sym:name"));
     Printf(f->code, "   \"  Prototype:\\n\"\n%s\n     \"  You have: %%s\", type_name.c_str());\n", protoType);
     Printf(f->code, "}\n");
@@ -721,7 +721,7 @@ void RUST::dispatchFunction(Node *n) {
   Printv(f->code, dispatch, "\n", NIL);
 
   if (customdoc)
-    Printf(f->code, "std::string type_name = SWIG_Rust_ArgsTypeDesc(argc, argv);\n");
+    Printf(f->code, "std::string type_name = SWIG_Guest_ArgsTypeDesc(argc, argv);\n");
   Printf(f->code, "SWIG_Error_Format(SWIG_RuntimeError, \"No matching function for overload function '%s'.\"\n", iname);
   if (customdoc) {
     Printf(f->code, "   \"  Possible prototypes are:\\n\"\n%s\n     \"  You have: %%s\", type_name.c_str());\n", protoTypes);

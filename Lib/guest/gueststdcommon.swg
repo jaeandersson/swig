@@ -1,4 +1,4 @@
-/* dotnetstdcommon.swg -- swig::traits over SwigRV* (asptr / asval / as / check / from) */
+/* gueststdcommon.swg -- swig::traits over SwigRV* (asptr / asval / as / check / from) */
 
 %fragment("StdTraits","header",fragment="StdTraitsCommon",fragment="<stdexcept>")
 {

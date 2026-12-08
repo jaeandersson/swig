@@ -1,7 +1,7 @@
 /* -----------------------------------------------------------------------------
  * director.swg
  *
- * Director classes for Rust: virtual methods call a Rust closure (a SWIG_RV_FUN
+ * Director classes for guest hosts: virtual methods call a host closure (a SWIG_RV_FUN
  * value) with the method name and the converted arguments. The closure returns
  * the result, SWIG_RV_BASE to run the C++ implementation, or SWIG_RV_ERR.
  * ----------------------------------------------------------------------------- */
@@ -68,7 +68,7 @@ namespace Swig {
   /* Calls method on the closure; the arguments are consumed */
   inline SwigRV *upcall(SwigRV *self, const char *method, int argc, SwigRV **argv) {
     SwigRV **a = new SwigRV*[argc + 1];
-    a[0] = SWIG_Rust_NewStr(method, strlen(method));
+    a[0] = SWIG_Guest_NewStr(method, strlen(method));
     for (int i = 0; i < argc; ++i) a[i + 1] = argv[i];
     SwigRV *r = self->invoke(self->ctx, argc + 1, a);
     for (int i = 0; i <= argc; ++i) delete a[i];

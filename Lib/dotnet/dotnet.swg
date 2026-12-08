@@ -13,8 +13,13 @@
 
 %include <typemaps/swigmacros.swg>
 %include <typemaps/fragments.swg>
-%include <dotnetruntime.swg>
-%include <dotnettypemaps.swg>
+%insert(runtime) %{
+#define SWIG_GUEST_NIL_NAME "null"
+%}
+%include <guest/guestruntime.swg>
+/* C# side of the runtime, spliced into the generated .cs */
+%insert(csruntime) "csrun.cs"
+%include <guest/guesttypemaps.swg>
 
 %define %docstring %feature("docstring") %enddef
 

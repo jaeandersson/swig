@@ -11,7 +11,7 @@
  * .NET (C#) language module for SWIG with guest values.
  *
  * C++ side (as the -rust module): every argument and result crosses a plain
- * C ABI as a SwigRV* (Lib/dotnet/dotnetrun.swg), built and read by the C#
+ * C ABI as a SwigRV* (Lib/guest/guestrun.swg), built and read by the C#
  * runtime (Lib/dotnet/csrun.cs) through an extern "C" API.  Each overload
  * gets an exported entry, and each overload set a C++ dispatcher running the
  * typecheck typemaps in SWIG's order.
@@ -282,7 +282,7 @@ int DOTNET::top(Node *n) {
   Language::top(n);
 
   if (Swig_directors_enabled())
-    Swig_insert_file("director.swg", f_runtime);
+    Swig_insert_file("guest/director.swg", f_runtime);
 
   SwigType_emit_type_table(f_runtime, f_wrappers);
 
@@ -645,7 +645,7 @@ int DOTNET::functionWrapper(Node *n) {
     Swig_prototype(n, protoType, "style_error");
     Printf(protoType, "\\n\"\n");
     Printf(f->code, "if (SWIG_lasterror_code == SWIG_TypeError) {\n");
-    Printf(f->code, "std::string type_name = SWIG_Dotnet_ArgsTypeDesc(argc, argv);\n");
+    Printf(f->code, "std::string type_name = SWIG_Guest_ArgsTypeDesc(argc, argv);\n");
     Printf(f->code, "SWIG_Error_Format(SWIG_RuntimeError, \"No matching function for overload function '%s'.\"\n", Getattr(n, "sym:name"));
     Printf(f->code, "   \"  Prototype:\\n\"\n%s\n     \"  You have: %%s\", type_name.c_str());\n", protoType);
     Printf(f->code, "}\n");
@@ -725,7 +725,7 @@ void DOTNET::dispatchFunction(Node *n) {
   Printv(f->code, dispatch, "\n", NIL);
 
   if (customdoc)
-    Printf(f->code, "std::string type_name = SWIG_Dotnet_ArgsTypeDesc(argc, argv);\n");
+    Printf(f->code, "std::string type_name = SWIG_Guest_ArgsTypeDesc(argc, argv);\n");
   Printf(f->code, "SWIG_Error_Format(SWIG_RuntimeError, \"No matching function for overload function '%s'.\"\n", iname);
   if (customdoc) {
     Printf(f->code, "   \"  Possible prototypes are:\\n\"\n%s\n     \"  You have: %%s\", type_name.c_str());\n", protoTypes);
@@ -1022,7 +1022,7 @@ int DOTNET::classDirectorMethod(Node *n, Node *parent, String *super) {
 	if (expected.empty()) expected = Char(SwigType_str(returntype, 0));
 	for (size_t k; (k = expected.find("System.Collections.Generic.")) != std::string::npos;) expected.erase(k, 27);
 	Printf(w->code, "} catch (Swig::DirectorTypeMismatchException&) {\n");
-	Printf(w->code, "std::string swig_got = SWIG_Dotnet_TypeDesc(swig_upres);\ndelete swig_upres;\n");
+	Printf(w->code, "std::string swig_got = SWIG_Guest_TypeDesc(swig_upres);\ndelete swig_upres;\n");
 	Printf(w->code, "throw Swig::DirectorTypeMismatchException(\"C# %s() returned \" + swig_got + \", expected %s\");\n", symname ? symname : name, expected.c_str());
       }
       Printf(w->code, "} catch (...) {\ndelete swig_upres;\nthrow;\n}\n");

@@ -1,12 +1,12 @@
 /* -----------------------------------------------------------------------------
- * dotnetrun.swg
+ * guestrun.swg
  *
- * Guest value for the -dotnet target: every argument and result crosses the
+ * Value type of the guest targets: every argument and result crosses the
  * C ABI as a SwigRV*, a variant owned by this runtime and built/inspected by
- * the generated C# code through the extern "C" swig_rv_* API below.
+ * the generated host code through the extern "C" swig_rv_* API below.
  * ----------------------------------------------------------------------------- */
 
-/* Last error (thread-local: wrappers may run on several .NET threads) */
+/* Last error (thread-local: wrappers may run on several host threads) */
 /* Trivially destructible: MinGW runs thread_local destructors on freed storage */
 static thread_local int SWIG_lasterror_code = 0;
 static thread_local char *SWIG_lasterror_msg = 0;
@@ -85,7 +85,7 @@ struct SwigRV {
   bool sparse;
   /* A numeric column made from a C++ sequence: a list even with one entry */
   bool seq;
-  /* SWIG_RV_ERR: the C# override was cancelled (threw OperationCanceledException) */
+  /* SWIG_RV_ERR: the host override was cancelled, not failed */
   bool cancelled;
   std::vector<long long> colind, row;
   /* SWIG_RV_STR */
@@ -113,13 +113,13 @@ struct SwigRV {
 /* Wrapper argument/result vectors; resc/resv as in the MATLAB gateway */
 typedef SwigRV* SWIG_RV_Object;
 
-SWIGRUNTIME int SWIG_Dotnet_IsNum(const SwigRV *v) { return v && v->kind == SWIG_RV_NUM; }
-SWIGRUNTIME int SWIG_Dotnet_IsScalar(const SwigRV *v) { return SWIG_Dotnet_IsNum(v) && v->rows == 1 && v->cols == 1 && !v->sparse; }
-SWIGRUNTIME double SWIG_Dotnet_ScalarF64(const SwigRV *v) {
+SWIGRUNTIME int SWIG_Guest_IsNum(const SwigRV *v) { return v && v->kind == SWIG_RV_NUM; }
+SWIGRUNTIME int SWIG_Guest_IsScalar(const SwigRV *v) { return SWIG_Guest_IsNum(v) && v->rows == 1 && v->cols == 1 && !v->sparse; }
+SWIGRUNTIME double SWIG_Guest_ScalarF64(const SwigRV *v) {
   return v->elem == SWIG_RV_F64 ? v->f64[0] : (double)v->i64[0];
 }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewNum(int elem, long long rows, long long cols) {
+SWIGRUNTIME SwigRV* SWIG_Guest_NewNum(int elem, long long rows, long long cols) {
   SwigRV *v = new SwigRV();
   v->kind = SWIG_RV_NUM;
   v->elem = elem;
@@ -129,27 +129,27 @@ SWIGRUNTIME SwigRV* SWIG_Dotnet_NewNum(int elem, long long rows, long long cols)
   return v;
 }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewF64(double x) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_F64, 1, 1);
+SWIGRUNTIME SwigRV* SWIG_Guest_NewF64(double x) {
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_F64, 1, 1);
   v->f64[0] = x;
   return v;
 }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewI64(long long x) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_I64, 1, 1);
+SWIGRUNTIME SwigRV* SWIG_Guest_NewI64(long long x) {
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_I64, 1, 1);
   v->i64[0] = x;
   return v;
 }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewBool(bool x) {
-  SwigRV *v = SWIG_Dotnet_NewNum(SWIG_RV_BOOL, 1, 1);
+SWIGRUNTIME SwigRV* SWIG_Guest_NewBool(bool x) {
+  SwigRV *v = SWIG_Guest_NewNum(SWIG_RV_BOOL, 1, 1);
   v->i64[0] = x ? 1 : 0;
   return v;
 }
 
-/* Borrowed contiguous f64 storage, valid while the call that received it runs (C#: Memory<double>
-   over it, no copy); a null pointer is a null value */
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewF64Buffer(double *p, long long n) {
+/* Borrowed contiguous f64 storage, valid while the call that received it runs (the host may view it
+   without a copy); a null pointer is a null value */
+SWIGRUNTIME SwigRV* SWIG_Guest_NewF64Buffer(double *p, long long n) {
   SwigRV *v = new SwigRV();
   if (!p) return v;
   v->kind = SWIG_RV_BUF;
@@ -160,25 +160,25 @@ SWIGRUNTIME SwigRV* SWIG_Dotnet_NewF64Buffer(double *p, long long n) {
 }
 
 /* Dense numeric vector (one of the dimensions at most 1) */
-SWIGRUNTIME int SWIG_Dotnet_IsVector(const SwigRV *v) {
-  return SWIG_Dotnet_IsNum(v) && !v->sparse && (v->rows <= 1 || v->cols <= 1);
+SWIGRUNTIME int SWIG_Guest_IsVector(const SwigRV *v) {
+  return SWIG_Guest_IsNum(v) && !v->sparse && (v->rows <= 1 || v->cols <= 1);
 }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewStr(const char *s, size_t n) {
+SWIGRUNTIME SwigRV* SWIG_Guest_NewStr(const char *s, size_t n) {
   SwigRV *v = new SwigRV();
   v->kind = SWIG_RV_STR;
   v->str.assign(s, n);
   return v;
 }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewList(size_t n) {
+SWIGRUNTIME SwigRV* SWIG_Guest_NewList(size_t n) {
   SwigRV *v = new SwigRV();
   v->kind = SWIG_RV_LIST;
   v->items.resize(n, 0);
   return v;
 }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewDict() {
+SWIGRUNTIME SwigRV* SWIG_Guest_NewDict() {
   SwigRV *v = new SwigRV();
   v->kind = SWIG_RV_DICT;
   return v;
@@ -186,10 +186,10 @@ SWIGRUNTIME SwigRV* SWIG_Dotnet_NewDict() {
 
 /* Pointers */
 static swig_module_info *saved_swig_module = 0;
-SWIGRUNTIME swig_module_info *SWIG_Dotnet_GetModule(void *SWIGUNUSEDPARM(clientdata)) { return saved_swig_module; }
-SWIGRUNTIME void SWIG_Dotnet_SetModule(swig_module_info *pointer) { saved_swig_module = pointer; }
+SWIGRUNTIME swig_module_info *SWIG_Guest_GetModule(void *SWIGUNUSEDPARM(clientdata)) { return saved_swig_module; }
+SWIGRUNTIME void SWIG_Guest_SetModule(swig_module_info *pointer) { saved_swig_module = pointer; }
 
-SWIGRUNTIME SwigRV* SWIG_Dotnet_NewPointerObj(void *ptr, swig_type_info *type, int flags) {
+SWIGRUNTIME SwigRV* SWIG_Guest_NewPointerObj(void *ptr, swig_type_info *type, int flags) {
   SwigRV *v = new SwigRV();
   if (!ptr) return v;
   v->kind = SWIG_RV_PTR;
@@ -199,7 +199,7 @@ SWIGRUNTIME SwigRV* SWIG_Dotnet_NewPointerObj(void *ptr, swig_type_info *type, i
   return v;
 }
 
-SWIGRUNTIME int SWIG_Dotnet_ConvertPtrAndOwn(SwigRV *v, void **ptr, swig_type_info *type, int flags, int *own) {
+SWIGRUNTIME int SWIG_Guest_ConvertPtrAndOwn(SwigRV *v, void **ptr, swig_type_info *type, int flags, int *own) {
   if (!v) return SWIG_ERROR;
   if (v->kind == SWIG_RV_NIL) {
     if (ptr) *ptr = 0;
@@ -226,27 +226,27 @@ SWIGRUNTIME int SWIG_Dotnet_ConvertPtrAndOwn(SwigRV *v, void **ptr, swig_type_in
   return SWIG_OK;
 }
 
-#define SWIG_ConvertPtr(obj, pptr, type, flags)         SWIG_Dotnet_ConvertPtrAndOwn(obj, pptr, type, flags, 0)
-#define SWIG_ConvertPtrAndOwn(obj,pptr,type,flags,own)  SWIG_Dotnet_ConvertPtrAndOwn(obj, pptr, type, flags, own)
-#define SWIG_NewPointerObj(ptr, type, flags)            SWIG_Dotnet_NewPointerObj(ptr, type, flags)
+#define SWIG_ConvertPtr(obj, pptr, type, flags)         SWIG_Guest_ConvertPtrAndOwn(obj, pptr, type, flags, 0)
+#define SWIG_ConvertPtrAndOwn(obj,pptr,type,flags,own)  SWIG_Guest_ConvertPtrAndOwn(obj, pptr, type, flags, own)
+#define SWIG_NewPointerObj(ptr, type, flags)            SWIG_Guest_NewPointerObj(ptr, type, flags)
 #define swig_owntype                                    int
 #define SWIG_ConvertFunctionPtr(obj, pptr, type)        SWIG_ConvertPtr(obj, pptr, type, 0)
 #define SWIG_NewFunctionPtrObj(ptr, type)               SWIG_NewPointerObj(ptr, type, 0)
 #define SWIG_ConvertPacked(obj, ptr, sz, ty)            SWIG_ERROR
-#define SWIG_NewPackedObj(ptr, sz, type)                SWIG_Dotnet_NewPointerObj(0, 0, 0)
+#define SWIG_NewPackedObj(ptr, sz, type)                SWIG_Guest_NewPointerObj(0, 0, 0)
 #define SWIG_ConvertMember(obj, ptr, sz, ty)            SWIG_ERROR
-#define SWIG_NewMemberObj(ptr, sz, type)                SWIG_Dotnet_NewPointerObj(0, 0, 0)
-#define SWIG_GetModule(clientdata)                      SWIG_Dotnet_GetModule(clientdata)
-#define SWIG_SetModule(clientdata, pointer)             SWIG_Dotnet_SetModule(pointer)
+#define SWIG_NewMemberObj(ptr, sz, type)                SWIG_Guest_NewPointerObj(0, 0, 0)
+#define SWIG_GetModule(clientdata)                      SWIG_Guest_GetModule(clientdata)
+#define SWIG_SetModule(clientdata, pointer)             SWIG_Guest_SetModule(pointer)
 #define SWIG_MODULE_CLIENTDATA_TYPE void*
 #define SWIG_POINTER_EXCEPTION  0
 #define SWIG_arg_fail(arg)      0
 
 /* Describe the argument kinds for "You have:" messages */
-SWIGRUNTIME std::string SWIG_Dotnet_TypeDesc(const SwigRV *v) {
+SWIGRUNTIME std::string SWIG_Guest_TypeDesc(const SwigRV *v) {
   if (!v) return "null";
   switch (v->kind) {
-  case SWIG_RV_NIL: return "null";
+  case SWIG_RV_NIL: return SWIG_GUEST_NIL_NAME;
   case SWIG_RV_NUM: {
     const char *e = v->elem == SWIG_RV_F64 ? "f64" : v->elem == SWIG_RV_I64 ? "i64" : "bool";
     if (v->rows == 1 && v->cols == 1 && !v->sparse) return e;
@@ -257,12 +257,12 @@ SWIGRUNTIME std::string SWIG_Dotnet_TypeDesc(const SwigRV *v) {
   case SWIG_RV_STR: return "str";
   case SWIG_RV_LIST: {
     std::string s = "[";
-    for (size_t i = 0; i < v->items.size(); ++i) s += (i ? "," : "") + SWIG_Dotnet_TypeDesc(v->items[i]);
+    for (size_t i = 0; i < v->items.size(); ++i) s += (i ? "," : "") + SWIG_Guest_TypeDesc(v->items[i]);
     return s + "]";
   }
   case SWIG_RV_DICT: {
     std::string s = "{";
-    for (size_t i = 0; i < v->items.size(); ++i) s += (i ? "," : "") + v->keys[i] + ":" + SWIG_Dotnet_TypeDesc(v->items[i]);
+    for (size_t i = 0; i < v->items.size(); ++i) s += (i ? "," : "") + v->keys[i] + ":" + SWIG_Guest_TypeDesc(v->items[i]);
     return s + "}";
   }
   case SWIG_RV_PTR: return v->type ? (v->type->str ? v->type->str : v->type->name) : "ptr";
@@ -272,9 +272,9 @@ SWIGRUNTIME std::string SWIG_Dotnet_TypeDesc(const SwigRV *v) {
   return "?";
 }
 
-SWIGRUNTIME std::string SWIG_Dotnet_ArgsTypeDesc(int argc, SwigRV *argv[]) {
+SWIGRUNTIME std::string SWIG_Guest_ArgsTypeDesc(int argc, SwigRV *argv[]) {
   std::string s;
-  for (int i = 0; i < argc; ++i) s += (i ? "," : "") + SWIG_Dotnet_TypeDesc(argv[i]);
+  for (int i = 0; i < argc; ++i) s += (i ? "," : "") + SWIG_Guest_TypeDesc(argv[i]);
   return s;
 }
 

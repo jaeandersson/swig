@@ -1,1 +1,1 @@
-%include <typemaps/std_string.swg>
+%include <guest/std_string.i>

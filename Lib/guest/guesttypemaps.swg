@@ -1,8 +1,8 @@
 // Include fundamental fragment definitions
 %include <typemaps/fragments.swg>
 
-// Rust fragments for primitive types
-%include <rustprimtypes.swg>
+// Guest fragments for primitive types
+%include <guest/guestprimtypes.swg>
 
 #define SWIG_Object SwigRV*
 #define VOID_Object (SwigRV*)0
