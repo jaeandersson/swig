@@ -67,6 +67,7 @@ class JAVA:public Language {
   String *proxy_class_code;
   String *interface_class_code; // if %feature("interface") was declared for a class, here goes the interface declaration
   String *module_class_code;
+  String *module_factories;	// Factories named like the classes, in the module class
   String *proxy_class_name;	// proxy class name
   String *full_proxy_class_name;// fully qualified proxy class name when using nspace feature, otherwise same as proxy_class_name
   String *full_imclass_name;	// fully qualified intermediary class name when using nspace feature, otherwise same as imclass_name
@@ -152,6 +153,7 @@ public:
       proxy_class_code(NULL),
       interface_class_code(NULL),
       module_class_code(NULL),
+      module_factories(NULL),
       proxy_class_name(NULL),
       full_proxy_class_name(NULL),
       full_imclass_name(NULL),
@@ -457,6 +459,7 @@ public:
     imclass_interfaces = NewString("");
     imclass_class_modifiers = NewString("");
     module_class_code = NewString("");
+    module_factories = NewString("");
     module_baseclass = NewString("");
     module_interfaces = NewString("");
     module_imports = NewString("");
@@ -531,6 +534,7 @@ public:
 
     if (guest_flag)
       guestFlush(module_class_code, guest_module_pending, guest_module_pending_keys);
+    Append(module_class_code, module_factories);
 
     if (Swig_directors_enabled()) {
       // Insert director runtime into the f_runtime file (make it occur before %header section)
@@ -758,6 +762,8 @@ public:
     constants_interface_name = NULL;
     Delete(module_class_code);
     module_class_code = NULL;
+    Delete(module_factories);
+    module_factories = NULL;
     Delete(module_baseclass);
     module_baseclass = NULL;
     Delete(module_interfaces);
@@ -1003,7 +1009,51 @@ public:
     return c;
   }
 
-  void guestFlush(String *target, Hash *pending, List *keys) {
+  /* ----------------------------------------------------------------------
+   * addFactory()
+   *
+   * A static method of the module class named like the class: $module.Foo(...) is new Foo(...), as
+   * Python's and JavaScript's constructors. Not for director classes, which are subclassed, nested
+   * classes, non-public constructors or %feature("java:nofactory") classes.
+   * ---------------------------------------------------------------------- */
+
+  void addFactory(Node *n, const String *cls, const String *tparams, const String *params, const String *args) {
+    Node *c = parentNode(n);
+    const String *methodmods = Getattr(n, "feature:java:methodmodifiers");
+    if (!is_public(n) || (methodmods && !Equal(methodmods, public_string)) || Swig_directorclass(n) || !c
+	|| Getattr(c, "nested:outer") || GetFlag(c, "feature:java:nofactory"))
+      return;
+    Printf(module_factories, "  /** A new %s, as new %s(...) */\n", cls, cls);
+    Printf(module_factories, "  public static %s%s %s(%s)", tparams, cls, cls, params);
+    generateThrowsClause(n, module_factories);
+    Printf(module_factories, " {\n    return new %s(%s);\n  }\n\n", cls, args);
+  }
+
+  // Factory of a deferred constructor: the type parameters are those between the modifiers and the name
+  void guestFactory(Hash *e) {
+    String *name = Getattr(e, "name");
+    std::string pre = Char(Getattr(e, "pre"));
+    size_t nl = pre.rfind('\n', pre.size() - 1);
+    std::string line = pre.substr(nl == std::string::npos ? 0 : nl + 1);
+    std::string tparams;
+    size_t lt = line.find('<'), at = line.rfind(std::string(" ") + Char(name) + "(");
+    if (lt != std::string::npos && at != std::string::npos && lt < at)
+      tparams = line.substr(lt, at + 1 - lt);
+    String *params = NewString("");
+    String *args = NewString("");
+    int i = 0;
+    for (Iterator p = First(Getattr(e, "params")); p.item; p = Next(p), ++i) {
+      Printf(params, "%s%s %s", i ? ", " : "", Getattr(p.item, "type"), Getattr(p.item, "name"));
+      Printf(args, "%s%s", i ? ", " : "", Getattr(p.item, "name"));
+    }
+    String *tp = NewString(tparams.c_str());
+    addFactory(Getattr(e, "node"), name, tp, params, args);
+    Delete(tp);
+    Delete(args);
+    Delete(params);
+  }
+
+  void guestFlush(String *target, Hash *pending, List *keys, bool factories = false) {
     for (Iterator k = First(keys); k.item; k = Next(k)) {
       // Widened variants take part in merging: they may collide with other overloads after erasure
       List *widened = guestWiden(Getattr(pending, k.item));
@@ -1014,6 +1064,8 @@ public:
 	String *code = guestCode(e.item);
 	Printv(target, code, NIL);
 	Delete(code);
+	if (factories && Equal(Getattr(e.item, "kind"), "c"))
+	  guestFactory(e.item);
       }
       Delete(all);
       Delete(widened);
@@ -3058,7 +3110,7 @@ public:
     Language::classHandler(n);
 
     if (proxy_flag && guest_flag)
-      guestFlush(proxy_class_code, guest_pending, guest_pending_keys);
+      guestFlush(proxy_class_code, guest_pending, guest_pending_keys, true);
 
     if (proxy_flag) {
       emitProxyClassDefAndCPPCasts(n);
@@ -3571,6 +3623,7 @@ public:
       Printf(function_code, "  %s %s(", methodmods, proxy_class_name);
       int guest_pre = Len(function_code);
       List *guest_params = guest_flag ? NewList() : 0;
+      String *factory_params = NewString("");
       Printf(helper_code, "  static private %s SwigConstruct%s(", im_return_type, proxy_class_name);
 
       Printv(imcall, full_imclass_name, ".", mangled_overname, "(", NIL);
@@ -3649,6 +3702,7 @@ public:
 	  Printf(helper_args, ", ");
         }
 	Printf(function_code, "%s %s", param_type, arg);
+	Printf(factory_params, "%s%s %s", gencomma ? ", " : "", param_type, arg);
 	if (guest_params)
 	  guestRecordParam(guest_params, p, param_type, arg);
 	Printf(helper_code, "%s %s", param_type, arg);
@@ -3734,8 +3788,10 @@ public:
         Delete(guest_params);
       } else {
         Printv(proxy_class_code, function_code, "\n", NIL);
+        addFactory(n, proxy_class_name, "", factory_params, helper_args);
       }
 
+      Delete(factory_params);
       Delete(helper_args);
       Delete(im_return_type);
       Delete(pre_code);

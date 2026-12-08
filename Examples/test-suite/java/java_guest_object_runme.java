@@ -46,6 +46,10 @@ public class java_guest_object_runme {
     java.util.List<Object> mixed = new java.util.ArrayList<>(List.of(new Pt(1, 2)));
     check(java_guest_object.kind(mixed).equals("pt"), "parameter-only type variable is a wildcard");
     check(new Bag(List.of(new Vec(1))).which(new Vec(1)).equals("nonconst"), "non-const twin wins");
+    check(java_guest_object.Bag(List.of(new Pt(1, 2))).getWhat().equals("pt"), "factory of a merged constructor");
+    check(java_guest_object.Vec(1.5).get(0) == 1.5, "factory named like the class");
+    check(java.util.Arrays.stream(java_guest_object.class.getMethods()).noneMatch(m -> m.getName().equals("Visitor")),
+          "no factory for a director class");
     try { noMatch(); check(false, "no match"); }
     catch (IllegalArgumentException e) { check(e.getMessage().startsWith("No matching overload of 'kind'"), "no match -> IllegalArgumentException: " + e.getMessage().replace('\n', '|')); }
     // output arguments
