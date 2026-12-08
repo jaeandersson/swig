@@ -136,6 +136,11 @@ SWIG_WASMJS_ConvertPtrAndOwn(EM_VAL obj, void **pptr, swig_type_info *type,
   }
   uintptr_t raw = v["_ptr"].as<uintptr_t>();
   void *p = reinterpret_cast<void*>(raw);
+  /* A proxy after delete(): no object to convert */
+  if (!p) {
+    v.release_ownership();
+    return SWIG_ERROR;
+  }
   bool type_ok = true;
   if (type) {
     type_ok = false;
@@ -300,6 +305,12 @@ SWIGRUNTIME swig_type_info* SWIG_WASMJS_LookupByJsName(const char* js_name);
    SWIG_WASMJS_NewPointerObj's clientdata branch. */
 /* Caller always passes a heap-allocated `ptr` (the from_ptr<vec<M>>
    template uses `new std::vector<M>(*a)`), so owns=1 is hard-coded. */
+/* Array.isArray: also an array of another realm (vm context, iframe, worker),
+   unlike val::isArray (instanceof the module's Array) */
+SWIGRUNTIME bool SWIG_WASMJS_IsArray(const emscripten::val& v) {
+  return emscripten::val::global("Array").call<bool>("isArray", v);
+}
+
 SWIGRUNTIME EM_VAL SWIG_WASMJS_WrapByName(void *ptr, const char *js_name) {
   if (!ptr) return 0;
   if (js_name) {

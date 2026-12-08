@@ -193,6 +193,8 @@ typedef long ptrdiff_t;
                short, const short&, unsigned short, const unsigned short&,
                signed char, const signed char&, unsigned char, const unsigned char&
                "Number($input)"
+// Enums are 32-bit too, whatever JS type their constants have
+%typemap(jsarg) enum SWIGTYPE, const enum SWIGTYPE& "Number($input)"
 
 // ============================================================================
 // Typecheck precedences of the primitive types: as in the other targets they

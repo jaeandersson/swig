@@ -92,7 +92,7 @@ namespace swig {
         return SWIG_OLDOBJ;
       }
       bool number = false;
-      if (!v.isArray() && !wasm_js_is_typed_array(v, &number)) return SWIG_ERROR;
+      if (!SWIG_WASMJS_IsArray(v) && !wasm_js_is_typed_array(v, &number)) return SWIG_ERROR;
       bool typed = number && JSTypedArray<value_type>::bulk;
       if (!seq) {
         bool ok = typed ? JSTypedArray<value_type>::assign(v, static_cast<sequence*>(0))

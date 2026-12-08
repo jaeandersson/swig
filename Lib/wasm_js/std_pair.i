@@ -21,7 +21,7 @@
       static int asptr(EM_VAL obj, value_type **val) {
         if (!obj) return SWIG_ERROR;
         emscripten::val v = SWIG_WASMJS_Borrow(obj);
-        if (!v.isArray()) {
+        if (!SWIG_WASMJS_IsArray(v)) {
           swig_type_info *descriptor = swig::type_info<value_type>();
           void *p = 0;
           if (!descriptor || !SWIG_IsOK(SWIG_ConvertPtr(obj, &p, descriptor, 0))) return SWIG_ERROR;

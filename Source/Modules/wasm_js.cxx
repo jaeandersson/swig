@@ -972,6 +972,33 @@ protected:
      BigInt literal for integer-typed parms, a plain number for
      float-typed, etc.  Unrecognised default expressions get
      `undefined`.  Returns a fresh String the caller must Delete. */
+  /* The JS literal of a std::numeric_limits<T>::max() / min() / lowest() /
+     infinity() default of a number parameter t (bigint for 64-bit
+     integers, as they cross); 0 for any other default */
+  String *numeric_limit_js(const char *vs, SwigType *t) {
+    if (!strstr(vs, "numeric_limits")) return 0;
+    SwigType *bare = Copy(t);
+    if (SwigType_isreference(bare)) SwigType_del_reference(bare);
+    if (SwigType_isqualifier(bare)) SwigType_del_qualifier(bare);
+    int tk = SwigType_type(bare);
+    Delete(bare);
+    bool mx = strstr(vs, "::max()") != 0, mn = strstr(vs, "::min()") != 0 || strstr(vs, "::lowest()") != 0;
+    bool inf = strstr(vs, "::infinity()") != 0;
+    const char *r = 0;
+    switch (tk) {
+    case T_LONGLONG: r = mx ? "9223372036854775807n" : mn ? "-9223372036854775808n" : 0; break;
+    case T_ULONGLONG: r = mx ? "18446744073709551615n" : mn ? "0n" : 0; break;
+    case T_INT: case T_LONG: r = mx ? "2147483647" : mn ? "-2147483648" : 0; break;
+    case T_UINT: case T_ULONG: r = mx ? "4294967295" : mn ? "0" : 0; break;
+    case T_DOUBLE: case T_FLOAT:
+      r = inf || mx ? (inf ? "Infinity" : "Number.MAX_VALUE")
+        : strstr(vs, "::lowest()") ? "-Number.MAX_VALUE" : mn ? "2.2250738585072014e-308" : 0;
+      break;
+    default: break;
+    }
+    return r ? NewString(r) : 0;
+  }
+
   String *build_defaults_prologue(ParmList *p, int trunc) {
     String *out = NewString("");
     int s = 0;
@@ -997,7 +1024,12 @@ protected:
           /* C++ string-literal defaults (`"reference"`) are valid JS
              string literals as-is; pass through for string-typed parms. */
           bool is_string_lit = (vs[0] == '"');
-          if (is_bool_kw) {
+          String *limit = numeric_limit_js(vs, tres ? tres : t);
+          if (limit) {
+            Printf(out, "      const a%d = %s;\n", s, limit);
+            Delete(limit);
+            emitted = true;
+          } else if (is_bool_kw) {
             Printf(out, "      const a%d = %s;\n", s, vs);
             emitted = true;
           } else if (looks_numeric) {
@@ -1125,8 +1157,13 @@ protected:
            __unwrap also tolerates null/undefined (returns 0), letting
            callers omit default-arg-slot dicts.  */
         String *ctype = Getattr(q, "tmap:ctype");
+        SwigType *qt = Getattr(q, "type");
         if (ctype && Strcmp(ctype, "EM_VAL") == 0) {
           Printf(call_args, "__unwrap(%s)", Char(aname));
+        } else if (!ctype && qt && (SwigType_ispointer(qt) || SwigType_isreference(qt))
+                   && is_registered_class_type(qt)) {
+          /* A pointer or reference to a wrapped class crosses as the address */
+          Printf(call_args, "__class_ptr(%s)", Char(aname));
         } else {
           Printv(call_args, aname, NIL);
         }
@@ -2866,6 +2903,12 @@ int WASM_JS::top(Node *n) {
     "  const __unwrap      = a => M.__swig_take_handle(a);\n"
     "  const __from_handle = h => M.__swig_release_handle(h);\n"
     "  const __unwrap_args = (...args) => args.map(__unwrap);\n"
+    "  // The address of a proxy, for a pointer or reference parameter\n"
+    "  const __class_ptr = (a) => {\n"
+    "    if (a === null || a === undefined) return 0;\n"
+    "    if (!a._ptr) throw new TypeError(\"not a live wrapped object\");\n"
+    "    return a._ptr;\n"
+    "  };\n"
     "  // Error-readback wrapper.  Every wasm call site is wrapped in\n"
     "  // __chk() so a typemap conversion failure on the C++ side (which\n"
     "  // gotos `fail:` and returns the zero sentinel) surfaces as a JS\n"

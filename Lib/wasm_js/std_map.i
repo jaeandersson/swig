@@ -40,7 +40,7 @@
 
     /* A plain object: not null, not an array or typed array, not a wrapped object */
     inline bool wasm_js_is_plain_object(const emscripten::val& v) {
-      return v.typeOf().as<std::string>() == "object" && !v.isNull() && !v.isArray()
+      return v.typeOf().as<std::string>() == "object" && !v.isNull() && !SWIG_WASMJS_IsArray(v)
         && !v.hasOwnProperty("_ptr") && !emscripten::val::global("ArrayBuffer").call<bool>("isView", v);
     }
 
