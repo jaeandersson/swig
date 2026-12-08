@@ -53,6 +53,11 @@ template <class T> SWIGINTERN int SWIG_WASMJS_AsNumber(void* p, T* val) {
   std::string ty = v.typeOf().as<std::string>();
   if (ty == "number") {
     double d = v.as<double>();
+    /* An integer's limits are -Infinity and Infinity */
+    if (std::numeric_limits<T>::is_integer && std::isinf(d)) {
+      if (val) *val = d > 0 ? std::numeric_limits<T>::max() : std::numeric_limits<T>::min();
+      return SWIG_OK;
+    }
     if (!SWIG_WASMJS_NumberFits<T>(d)) return SWIG_ERROR;
     if (val) *val = static_cast<T>(d);
     return SWIG_OK;
@@ -80,13 +85,17 @@ template <class T> SWIGINTERN int SWIG_WASMJS_AsNumber(void* p, T* val) {
   return SWIG_OK;
 }
 
-/* A 64-bit integer is always a BigInt, as where it crosses the wasm ABI
-   directly (i64); narrower types are numbers. */
+/* A number; a 64-bit integer beyond 2^53 sets a RangeError (it has no exact
+   number), and the integer limits are -Infinity / Infinity */
 template <class T> SWIGINTERN EM_VAL SWIG_WASMJS_FromNumber(T value) {
   if (std::numeric_limits<T>::is_integer && std::numeric_limits<T>::digits > 53) {
-    if (std::numeric_limits<T>::is_signed)
-      return emscripten::val(static_cast<long long>(value)).release_ownership();
-    return emscripten::val(static_cast<unsigned long long>(value)).release_ownership();
+    const double inf = std::numeric_limits<double>::infinity();
+    if (value == std::numeric_limits<T>::max()) return emscripten::val(inf).release_ownership();
+    if (std::numeric_limits<T>::is_signed && value == std::numeric_limits<T>::min())
+      return emscripten::val(-inf).release_ownership();
+    const T lim = static_cast<T>(1ULL << 53);
+    if (value > lim || (std::numeric_limits<T>::is_signed && value < -lim))
+      SWIG_WASMJS_set_error(SWIG_IndexError, "integer beyond 2^53: no exact JS number");
   }
   return emscripten::val(static_cast<double>(value)).release_ownership();
 }

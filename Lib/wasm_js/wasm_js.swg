@@ -171,17 +171,22 @@ _argouts[_argout_idx++] = (void*)(X);
 %typemap(jsout) bool "(!!($call))"
 
 // ============================================================================
-// long long / unsigned long long (and their typedefs) — wrap
-// the JS arg with BigInt() at the wasm-call boundary so users can pass
-// plain `Number` literals for matrix dimensions, indices, etc.  Without
-// this, embind throws "Cannot convert ... to BigInt" when a Number is
-// passed to a wasm import declared with i64 params.  The wrap is
-// idempotent for already-BigInt values.
+// long long / unsigned long long (and their typedefs) are JS numbers: exact up
+// to 2^53, a RangeError beyond, the type's limits as -Infinity / Infinity (as
+// MATLAB has doubles).  The wasm ABI carries them as i64 (BigInt), so arguments
+// convert with __i64_in / __u64_in (a bigint is taken too) and results with
+// __int_out.
 // ============================================================================
 
-%typemap(jsarg) long long, const long long&, long long&,
-               unsigned long long, const unsigned long long&, unsigned long long&
-               "BigInt($input)"
+%typemap(jsarg) long long, const long long&, long long& "__i64_in($input)"
+%typemap(jsarg) unsigned long long, const unsigned long long&, unsigned long long& "__u64_in($input)"
+%typemap(jsout) long long, const long long&, unsigned long long, const unsigned long long& "__int_out($call)"
+// d.ts: int64 is a number; as an argument a bigint is taken too
+%insert("stubs") %{
+export type int64 = number;
+export type _int64 = number | bigint;
+%}
+%ts_alias_in(int64)
 
 // The standard integer typedefs of wasm32, so they are the numbers they are
 typedef unsigned long size_t;
@@ -290,7 +295,7 @@ namespace swig {
 %}
 
 %typemap(directorin) int, long, long long, unsigned int, unsigned long, unsigned long long %{
-  $input = emscripten::val(static_cast<double>($1)).release_ownership();
+  $input = SWIG_WASMJS_FromNumber($1);
 %}
 // JS callers may return either a Number (5) or a BigInt (5n) for
 // integer-typed virtuals.  Probe typeOf and dispatch -- embind rejects

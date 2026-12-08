@@ -456,8 +456,8 @@ protected:
         /* A 32-bit integer (long too, in wasm32): a bigint only when it
            fits, else a 64-bit overload takes it (as Python's range check) */
         bool u = tk == T_UINT || tk == T_USHORT || tk == T_ULONG || tk == T_UCHAR;
-        r = NewStringf("(typeof args[%d] === 'number' || (typeof args[%d] === 'bigint' && BigInt.as%sIntN(32, args[%d]) === args[%d]))",
-                       pi, pi, u ? "U" : "", pi, pi);
+        r = NewStringf("((typeof args[%d] === 'number' && (args[%d] %s 0) === args[%d]) || (typeof args[%d] === 'bigint' && BigInt.as%sIntN(32, args[%d]) === args[%d]))",
+                       pi, pi, u ? ">>>" : "|", pi, pi, u ? "U" : "", pi, pi);
       } else if (tk == T_LONGLONG || tk == T_ULONGLONG
               || tk == T_FLOAT || tk == T_DOUBLE) {
         r = NewStringf("(typeof args[%d] === 'number' || typeof args[%d] === 'bigint')",
@@ -1494,23 +1494,23 @@ protected:
       Delete(prefix);
     }
 
-    /* Primitives.  64-bit integers cross the wasm boundary as i64,
-       i.e. BigInt in JS. */
+    /* Primitives.  64-bit integers are int64 (a number; arguments also take a
+       bigint: the int64 / _int64 aliases of wasm_js.swg). */
     if (Strcmp(cpp, "bool")        == 0) { Delete(cpp); return NewString("boolean"); }
     if (Strcmp(cpp, "int")         == 0) { Delete(cpp); return NewString("number");  }
     if (Strcmp(cpp, "double")      == 0) { Delete(cpp); return NewString("number");  }
     if (Strcmp(cpp, "float")       == 0) { Delete(cpp); return NewString("number");  }
     if (Strcmp(cpp, "long")        == 0) { Delete(cpp); return NewString("number");  }
-    if (Strcmp(cpp, "long long")   == 0) { Delete(cpp); return NewString("bigint");  }
+    if (Strcmp(cpp, "long long")   == 0) { Delete(cpp); return NewString("int64");  }
     if (Strcmp(cpp, "unsigned long")      == 0) { Delete(cpp); return NewString("number"); }
-    if (Strcmp(cpp, "unsigned long long") == 0) { Delete(cpp); return NewString("bigint"); }
+    if (Strcmp(cpp, "unsigned long long") == 0) { Delete(cpp); return NewString("int64"); }
     if (Strcmp(cpp, "unsigned int")       == 0) { Delete(cpp); return NewString("number"); }
     if (Strcmp(cpp, "unsigned")           == 0) { Delete(cpp); return NewString("number"); }
-    if (Strcmp(cpp, "size_t")      == 0) { Delete(cpp); return NewString("bigint");  }
+    if (Strcmp(cpp, "size_t")      == 0) { Delete(cpp); return NewString("number");  }
     if (Strcmp(cpp, "std::string") == 0) { Delete(cpp); return NewString("string");  }
     if (Strcmp(cpp, "string")      == 0) { Delete(cpp); return NewString("string");  }
-    if (Strcmp(cpp, "std::size_t") == 0) { Delete(cpp); return NewString("bigint");  }
-    if (Strcmp(cpp, "size_t")      == 0) { Delete(cpp); return NewString("bigint");  }
+    if (Strcmp(cpp, "std::size_t") == 0) { Delete(cpp); return NewString("number");  }
+    if (Strcmp(cpp, "size_t")      == 0) { Delete(cpp); return NewString("number");  }
     if (Strcmp(cpp, "void")        == 0) { Delete(cpp); return NewString("void");    }
     if (Strcmp(cpp, "char")        == 0) { Delete(cpp); return NewString("string");  }
     /* Standard library streams aren't crossed across the wasm boundary -- bind any. */
@@ -2893,6 +2893,18 @@ int WASM_JS::top(Node *n) {
     "  const __unwrap      = a => M.__swig_take_handle(a);\n"
     "  const __from_handle = h => M.__swig_release_handle(h);\n"
     "  const __unwrap_args = (...args) => args.map(__unwrap);\n"
+    "  // 64-bit integers are numbers: exact up to 2^53, the limits as -Infinity / Infinity\n"
+    "  const __i64_in = (v) => typeof v === \"number\" && Number.isFinite(v) === false && v === v\n"
+    "    ? (v > 0 ? 9223372036854775807n : -9223372036854775808n) : BigInt(v);\n"
+    "  const __u64_in = (v) => v === Infinity ? 18446744073709551615n : BigInt(v);\n"
+    "  const __int_out = (v) => {\n"
+    "    if (typeof v !== \"bigint\") return v;\n"
+    "    if (v === 9223372036854775807n || v === 18446744073709551615n) return Infinity;\n"
+    "    if (v === -9223372036854775808n) return -Infinity;\n"
+    "    if (v > 9007199254740992n || v < -9007199254740992n)\n"
+    "      throw new RangeError(`integer ${v} beyond 2^53: no exact JS number`);\n"
+    "    return Number(v);\n"
+    "  };\n"
     "  // The address of a proxy, for a pointer or reference parameter\n"
     "  const __class_ptr = (a) => {\n"
     "    if (a === null || a === undefined) return 0;\n"
@@ -4455,10 +4467,18 @@ int WASM_JS::membervariableHandler(Node *n) {
       set_n, class_cname, fts, fname);
     register_export(Char(get_n));
     register_export(Char(set_n));
+    /* Numbers through their jsout / jsarg typemaps (64-bit integers) */
+    String *get_e = NewStringf("M._%s(this._ptr)", get_n);
+    String *get_js = js_marshal_return(ft, Char(get_e));
+    Parm *pv = NewParm(ft, "v", n);
+    Swig_typemap_attach_parms("jsarg", pv, 0);
+    String *set_v = Getattr(pv, "tmap:jsarg") ? Copy(Getattr(pv, "tmap:jsarg")) : NewString("v");
+    Replaceall(set_v, "$input", "v");
     Printf(class_js_body,
-      "    get %s()  { return M._%s(this._ptr); }\n"
-      "    set %s(v) { M._%s(this._ptr, v); }\n",
-      jsname, get_n, jsname, set_n);
+      "    get %s()  { return %s; }\n"
+      "    set %s(v) { M._%s(this._ptr, %s); }\n",
+      jsname, get_js, jsname, set_n, set_v);
+    Delete(get_e); Delete(get_js); Delete(pv); Delete(set_v);
   }
 
   stub_emit_variable(n, "  ");
