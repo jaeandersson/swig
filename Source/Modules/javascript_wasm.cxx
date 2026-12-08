@@ -4031,6 +4031,8 @@ int WASM_JS::classHandler(Node *n) {
   {
     SwigType *ptr_t = Copy(t);
     SwigType_add_pointer(ptr_t);
+    /* In the type table, so that SWIG_TypeQuery finds it and its proxies get the class */
+    SwigType_remember(ptr_t);
     String *swig_tag = SwigType_manglestr(ptr_t);
     Printf(f_js_classes,
       "  %s.prototype._swig_type = '%s';\n"
