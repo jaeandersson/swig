@@ -183,6 +183,10 @@ _argouts[_argout_idx++] = (void*)(X);
                unsigned long long, const unsigned long long&, unsigned long long&
                "BigInt($input)"
 
+// The standard integer typedefs of wasm32, so they are the numbers they are
+typedef unsigned long size_t;
+typedef long ptrdiff_t;
+
 // 32-bit integers (long too, in wasm32) take a bigint as well, as Number
 %typemap(jsarg) int, const int&, unsigned int, const unsigned int&,
                long, const long&, unsigned long, const unsigned long&,
@@ -239,12 +243,11 @@ _argouts[_argout_idx++] = (void*)(X);
 %typemap(jsfree) std::vector<T>, const std::vector<T>&, std::vector<T>& %{
       if (__vown$argnum && __vp$argnum.delete) __vp$argnum.delete();
 %}
-// Vector returns: swig::from<std::vector<T> > wraps a copy as a NAME proxy
-// (wasm_js_class_name below); __vec_to_arr drains it into a JS array.
+// Vector returns: swig::from<std::vector<T> > builds a JS array
 %typemap(jsout) std::vector<T>, const std::vector<T>&, std::vector<T>&
-"__vec_to_arr(__from_handle($call))"
+"__from_handle($call)"
 
-// Register NAME as the JS class of std::vector<T> for the vector traits.
+// Register NAME as the JS class of std::vector<T>: a NAME proxy converts as its vector
 %fragment("WasmJSClassName");
 %insert("header") %{
 namespace swig {

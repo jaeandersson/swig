@@ -1,4 +1,4 @@
-// std::vector: from a JS Array, typed array or wrapped vector; to a JS Array, or the %wasm_vec class
+// std::vector: from a JS Array, typed array or wrapped vector; to a JS Array (also nested, in dicts)
 
 %include <wasm_jscontainer.swg>
 
@@ -24,8 +24,6 @@
     template <class T, class A>
     struct traits_from<std::vector<T, A> > {
       static EM_VAL from(const std::vector<T, A>& vec) {
-        const char* nm = wasm_js_class_name<std::vector<T, A> >::get();
-        if (nm) return SWIG_WASMJS_WrapByName(new std::vector<T, A>(vec), nm);
         return traits_from_stdseq<std::vector<T, A> >::from(vec);
       }
     };

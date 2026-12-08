@@ -192,6 +192,7 @@ public:
   virtual int staticmemberfunctionHandler(Node *n);
   virtual int globalfunctionHandler(Node *n);
   virtual int enumDeclaration(Node *n);
+  bool accessor_by_typemaps(SwigType *ft);
   virtual int enumvalueDeclaration(Node *n);
 
   /* Phase 4.3 director hooks.  Emit a SwigDirector_<C> class plus
@@ -1292,7 +1293,10 @@ protected:
          unbox via __from_handle.  No JS-side `new Cls(__PRIVATE_CTOR,
          ...)` rewrap needed. */
       String *jsname = lookup_js_class(rt);
-      if (jsname && Len(jsname) > 0) {
+      String *ctype = cpp_return_type(rt);
+      if ((jsname && Len(jsname) > 0) || Equal(ctype, "EM_VAL")) {
+        /* A class, or any value the out typemap hands over as a JS value
+           (arrays, matrices without a JS class): the handle is released */
         r = NewStringf("__from_handle(%s)", expr);
       } else {
         /* WASM_JS_DEBUG_WRAP=1 logs lookup misses for tuning the
@@ -1305,6 +1309,7 @@ protected:
         }
         r = NewString(expr);
       }
+      Delete(ctype);
     }
     Delete(fake);
     return r;
@@ -4345,6 +4350,14 @@ int WASM_JS::memberfunctionHandler(Node *n) {
   return Language::memberfunctionHandler(n);
 }
 
+/* A member variable whose type crosses as a JS value (EM_VAL ctype) */
+bool WASM_JS::accessor_by_typemaps(SwigType *ft) {
+  String *ct = cpp_return_type(ft);
+  bool r = Equal(ct, "EM_VAL");
+  Delete(ct);
+  return r;
+}
+
 int WASM_JS::membervariableHandler(Node *n) {
   if (!class_cname) return Language::membervariableHandler(n);
   String *jsname = Getattr(n, "sym:name");
@@ -4377,6 +4390,30 @@ int WASM_JS::membervariableHandler(Node *n) {
       "      M.stringToUTF8(v, __p, __n+1); M._%s(this._ptr, __p); M._free(__p);\n"
       "    }\n",
       jsname, get_n, jsname, set_n);
+  } else if (SwigType_type(ft) == T_BOOL || accessor_by_typemaps(ft)) {
+    /* Values the typemaps convert (classes, containers, bool): the
+       accessors are wrappers as methods are, through the out and in
+       typemaps and their JS marshalling */
+    String *get_e = NewStringf("self->%s", fname);
+    String *gbody = cpp_call_body(0, ft, get_e, n);
+    String *gret = effective_return_ctype(ft, 0);
+    Printf(class_cpp_section, "EMSCRIPTEN_KEEPALIVE %s %s(%s* self) {\n%s}\n",
+      gret, get_n, class_cname, gbody);
+    Parm *pv = NewParm(ft, "v", n);
+    name_parms(pv);
+    String *sdecls = parm_decls(pv);
+    String *set_e = NewStringf("self->%s = %s", fname, parm_args(pv));
+    String *sbody = cpp_call_body(pv, 0, set_e, n);
+    Printf(class_cpp_section, "EMSCRIPTEN_KEEPALIVE void %s(%s* self, %s) {\n%s}\n",
+      set_n, class_cname, sdecls, sbody);
+    register_export(Char(get_n));
+    register_export(Char(set_n));
+    String *gjs = emit_js_body(0, ft, get_n, "this._ptr");
+    String *sjs = emit_js_body(pv, 0, set_n, "this._ptr");
+    Printf(class_js_body, "    get %s() {\n%s    }\n    set %s(a0) {\n%s    }\n",
+      jsname, gjs, jsname, sjs);
+    Delete(get_e); Delete(gbody); Delete(gret); Delete(pv); Delete(sdecls);
+    Delete(set_e); Delete(sbody); Delete(gjs); Delete(sjs);
   } else {
     Printf(class_cpp_section,
       "EMSCRIPTEN_KEEPALIVE %s %s(const %s* self) { return self->%s; }\n"
