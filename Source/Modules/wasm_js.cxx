@@ -46,7 +46,7 @@ public:
       director_classes(0),
       class_cname(0), class_jsname(0),
       class_js_body(0), class_cpp_section(0),
-      enum_cname(0), enum_js_body(0),
+      enum_cname(0), enum_js_body(0), enum_ts_body(0),
       ctor_overloads(0), ctor_arities_seen(0), ctor_overload_count(0),
       member_names_seen(0), member_overload_counts(0),
       global_names_seen(0), global_overload_counts(0),
@@ -252,6 +252,7 @@ protected:
 
   String *enum_cname;
   String *enum_js_body;
+  String *enum_ts_body;
 
   /* Per-class ctor overloads: a List of Hash{arity, swig_name,
      dispatch_class, dispatch_idx}.  classHandler builds a JS
@@ -1929,24 +1930,13 @@ protected:
     Delete(argout_ts);
   }
 
-  /* Read the maximum typecheck precedence across the parms of one
-     overload.  Lower = more specific (SWIG convention).  Used to sort
-     free-function overloads in the d.ts so TS overload-resolution
-     picks the most-specific matching declaration. */
-  int stub_overload_precedence(Node *ni) {
-    int max_prec = 0;
+  /* The rank of one overload (rank_key): free-function overloads are
+     sorted by it in the d.ts, as the dispatcher orders them, so TS
+     overload resolution picks the most-specific matching declaration. */
+  String *stub_overload_precedence(Node *ni) {
     Parm *pj = Getattr(ni, "wrap:parms");
     if (!pj) pj = Getattr(ni, "parms");
-    if (pj) Swig_typemap_attach_parms("typecheck", pj, 0);
-    while (pj) {
-      String *prec = Getattr(pj, "tmap:typecheck:precedence");
-      if (prec) {
-        int p = atoi(Char(prec));
-        if (p > max_prec) max_prec = p;
-      }
-      pj = nextSibling(pj);
-    }
-    return max_prec;
+    return rank_key(pj);
   }
 
   /* Strip SWIG's __SWIG_<N> overload-numbering suffix from a sym:name. */
@@ -1995,7 +1985,7 @@ protected:
           Append(stub_free_fn_order, Copy(bare));
         }
         Hash *entry = NewHash();
-        Setattr(entry, "precedence", NewStringf("%d", stub_overload_precedence(ni)));
+        Setattr(entry, "precedence", stub_overload_precedence(ni));
         Setattr(entry, "body", body);
         Append(bucket, entry);
         Delete(bare);
@@ -2030,14 +2020,14 @@ protected:
       String *name = (String *)Getitem(stub_free_fn_order, i);
       List *bucket = (List *)Getattr(stub_free_fn_buckets, name);
       if (!bucket) continue;
-      /* Selection-sort the bucket by ascending precedence (small N). */
+      /* Selection-sort the bucket by ascending rank (small N). */
       List *sorted = NewList();
       while (Len(bucket) > 0) {
         int min_idx = 0;
-        int min_prec = atoi(Char((String *)Getattr((Hash *)Getitem(bucket, 0), "precedence")));
+        String *min_prec = (String *)Getattr((Hash *)Getitem(bucket, 0), "precedence");
         for (int x = 1; x < Len(bucket); ++x) {
-          int p = atoi(Char((String *)Getattr((Hash *)Getitem(bucket, x), "precedence")));
-          if (p < min_prec) { min_prec = p; min_idx = x; }
+          String *p = (String *)Getattr((Hash *)Getitem(bucket, x), "precedence");
+          if (Strcmp(p, min_prec) < 0) { min_prec = p; min_idx = x; }
         }
         Hash *picked = (Hash *)Getitem(bucket, min_idx);
         Append(sorted, picked);
@@ -4758,10 +4748,26 @@ int WASM_JS::enumDeclaration(Node *n) {
 
   enum_cname = cname;
   enum_js_body = NewString("");
+  enum_ts_body = NewString("");
 
   Language::enumDeclaration(n);
 
+  /* d.ts: the enum object, and its values at module level as in the JS */
+  if (stubs && f_stubs_module && !GetFlag(n, "ismember")) {
+    Printf(f_stubs_module, "export const %s: {\n%s};\n", jsname, enum_ts_body);
+    Replaceall(enum_ts_body, "  readonly ", "export const ");
+    Printv(f_stubs_module, enum_ts_body, NIL);
+  }
+  Delete(enum_ts_body);
+  enum_ts_body = 0;
+
   Printf(f_js_module, "    %s: {\n%s    },\n", jsname, enum_js_body);
+  /* The values also at module level, as the other script targets have
+     the enumerators of a namespace (Python's module.VALUE) */
+  if (!GetFlag(n, "ismember")) {
+    Replaceall(enum_js_body, "      ", "    ");
+    Printv(f_js_module, enum_js_body, NIL);
+  }
 
   Delete(enum_js_body);
   enum_js_body = 0;
@@ -4786,6 +4792,8 @@ int WASM_JS::enumvalueDeclaration(Node *n) {
     etype, swig_name, etype, enum_cname, vname);
   register_export(Char(swig_name));
   Printf(enum_js_body, "      %s: M._%s(),\n", jsname, swig_name);
+  bool big = Strstr(etype, "long long") || Strstr(etype, "int64");
+  if (enum_ts_body) Printf(enum_ts_body, "  readonly %s: %s;\n", jsname, big ? "bigint" : "number");
   Delete(swig_name); Delete(emangle);
   return Language::enumvalueDeclaration(n);
 }
