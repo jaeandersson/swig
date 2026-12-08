@@ -284,6 +284,31 @@ namespace swig {
 %enddef
 
 
+// %wasm_std_vector(T, NAME): NAME wraps std::vector<T>, and a JS array, typed array
+// or NAME converts to it; a returned vector is a JS array
+%define %wasm_std_vector(T, NAME)
+%template(NAME) std::vector<T>;
+%typemap(ctype) std::vector<T>, const std::vector<T>&, std::vector<T>& "EM_VAL"
+%typemap(in, tsstub_in="NAME | any[] | ArrayBufferView", fragment=SWIG_Traits_frag(std::vector<T>), noblock=1) const std::vector<T>& (std::vector<T> *ptr = 0, int res = 0), std::vector<T>& (std::vector<T> *ptr = 0, int res = 0) {
+  res = swig::asptr($input, &ptr);
+  if (!SWIG_IsOK(res) || !ptr) SWIG_exception_fail(SWIG_TypeError, "argument $argnum of type '$1_type'");
+  $1 = ptr;
+}
+%typemap(freearg, noblock=1) const std::vector<T>&, std::vector<T>& { if (SWIG_IsNewObj(res$argnum)) delete $1; }
+%typemap(in, tsstub_in="NAME | any[] | ArrayBufferView", fragment=SWIG_Traits_frag(std::vector<T>), noblock=1) std::vector<T> (std::vector<T> *ptr = 0, int res = 0) {
+  res = swig::asptr($input, &ptr);
+  if (!SWIG_IsOK(res) || !ptr) SWIG_exception_fail(SWIG_TypeError, "argument $argnum of type '$1_type'");
+  $1 = *ptr;
+  if (SWIG_IsNewObj(res)) delete ptr;
+}
+%typemap(out, tsstub_out="any[]", fragment=SWIG_Traits_frag(std::vector<T>)) std::vector<T> %{ $result = swig::from($1); %}
+%typemap(out, tsstub_out="any[]", fragment=SWIG_Traits_frag(std::vector<T>)) const std::vector<T>&, std::vector<T>& %{ $result = swig::from(*$1); %}
+%typemap(typecheck, precedence=SWIG_TYPECHECK_POINTER, fragment=SWIG_Traits_frag(std::vector<T>), noblock=1) std::vector<T>, const std::vector<T>&, std::vector<T>& {
+  $1 = swig::check<std::vector<T> >($input) ? 1 : 0;
+}
+%wasm_vec(T, NAME)
+%enddef
+
 // ============================================================================
 // Director (C++ <-> JS) typemaps for primitives.
 // ============================================================================
