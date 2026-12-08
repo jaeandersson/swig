@@ -2132,7 +2132,19 @@ protected:
     return NewString("void*");
   }
 
-  String *cpp_call_body(ParmList *p, SwigType *rt, const String *call_expr) {
+  /* A call statement inside the %exception code of n, as emit_action_code
+     wraps the action of the other targets */
+  String *except_action(Node *n, const String *action) {
+    String *tm = n ? GetFlagAttr(n, "feature:except") : 0;
+    if (!tm || !Len(tm) || Strcmp(tm, "1") == 0) return NewStringf("  %s\n", action);
+    tm = Copy(tm);
+    Swig_replace_special_variables(n, parentNode(n), tm);
+    Replaceall(tm, "$action", action);
+    Printf(tm, "\n");
+    return tm;
+  }
+
+  String *cpp_call_body(ParmList *p, SwigType *rt, const String *call_expr, Node *n) {
     String *out = NewString("");
 
     /* Wrap the entire body in an inner block so any non-trivially-init'd
@@ -2160,7 +2172,10 @@ protected:
     bool is_void_rt = (!rt || Cmp(ts, "void") == 0);
     Delete(ts);
     if (is_void_rt && n_argouts == 0) {
-      Printf(out, "  %s;\n", call_expr);
+      String *stmt = NewStringf("%s;", call_expr);
+      String *act = except_action(n, stmt);
+      Printv(out, act, NIL);
+      Delete(act); Delete(stmt);
       String *frees = parm_freeargs(p);
       Printv(out, frees, NIL);
       Delete(frees);
@@ -2173,7 +2188,10 @@ protected:
     /* void return + argouts: call as statement, emit argout bodies,
        pack and return.  Skip the rest of the result-binding logic. */
     if (is_void_rt) {
-      Printf(out, "  %s;\n", call_expr);
+      String *stmt = NewStringf("%s;", call_expr);
+      String *act = except_action(n, stmt);
+      Printv(out, act, NIL);
+      Delete(act); Delete(stmt);
       String *argouts_body = emit_argout_bodies(p);
       Printv(out, argouts_body, NIL);
       Delete(argouts_body);
@@ -2223,7 +2241,9 @@ protected:
     /* Swig_cresult emits `result = (T*) & <call>;` for refs,
        `result = <call>;` for user values, etc. — matlab pattern. */
     String *cres = Swig_cresult(rt, NewString("result"), call_expr);
-    Printf(out, "  %s\n", cres);
+    String *act = except_action(n, cres);
+    Printv(out, act, NIL);
+    Delete(act);
     Delete(cres);
 
     /* out typemap: $1 substituted to "result" by attach (lname=result).
@@ -2849,7 +2869,9 @@ int WASM_JS::top(Node *n) {
     "    const c = M._swig_last_error_code();\n"
     "    if (c !== 0) {\n"
     "      const m = M.UTF8ToString(M._swig_last_error_msg());\n"
-    "      throw new Error(`SWIG error (${c}): ${m || 'conversion failed'}`);\n"
+    "      // SWIG_TypeError, SWIG_IndexError as TypeError, RangeError; else Error\n"
+    "      const E = c === -5 ? TypeError : c === -4 ? RangeError : Error;\n"
+    "      throw new E(m || `SWIG error (${c})`);\n"
     "    }\n"
     "    return v;\n"
     "  };\n\n");
@@ -4044,11 +4066,14 @@ int WASM_JS::constructorHandler(Node *n) {
     /* Body wrapped in `{ }` so prologue locals are out of scope at the
        `fail:` label (otherwise C++ rejects the goto with "bypasses
        initialization").  Same shape as cpp_call_body. */
+    String *ctor_stmt = NewStringf("_outv = new %s(%s);", class_cname, args);
+    String *ctor_act = except_action(n, ctor_stmt);
     Printf(class_cpp_section,
       "EMSCRIPTEN_KEEPALIVE %s* %s(%s) {\n"
       "  {\n"
       "%s"
-      "    %s* _outv = new %s(%s);\n"
+      "    %s* _outv = 0;\n"
+      "%s"
       "%s"
       "    return _outv;\n"
       "  }\n"
@@ -4057,8 +4082,9 @@ int WASM_JS::constructorHandler(Node *n) {
       "}\n",
       class_cname, swig_name, decls,
       prologue,
-      class_cname, class_cname, args,
+      class_cname, ctor_act,
       frees);
+    Delete(ctor_act); Delete(ctor_stmt);
     register_export(Char(swig_name));
 
     /* One dispatch entry per JS arity: the full one plus a phantom per
@@ -4181,7 +4207,7 @@ int WASM_JS::memberfunctionHandler(Node *n) {
   String *jsargs = js_arg_names(p);
   String *ret_t  = effective_return_ctype(rt, p);
   String *call_e = NewStringf("self->%s(%s)", cxx_name, args);
-  String *body   = cpp_call_body(p, rt, call_e);
+  String *body   = cpp_call_body(p, rt, call_e, n);
 
   /* Wrapper signature: self flows through as an EM_VAL handle just like
      any other class parm (Phase 1.2 — closes the val-convention bypass).
@@ -4395,7 +4421,7 @@ int WASM_JS::staticmemberfunctionHandler(Node *n) {
   String *jsargs = js_arg_names(p);
   String *ret_t  = effective_return_ctype(rt, p);
   String *call_e = NewStringf("%s::%s(%s)", class_cname, cxx_name, args);
-  String *body   = cpp_call_body(p, rt, call_e);
+  String *body   = cpp_call_body(p, rt, call_e, n);
 
   Printf(class_cpp_section,
     "EMSCRIPTEN_KEEPALIVE %s %s(%s) {\n%s}\n",
@@ -4542,7 +4568,7 @@ int WASM_JS::globalfunctionHandler(Node *n) {
   String *jsargs = js_arg_names(p);
   String *ret_t  = effective_return_ctype(rt, p);
   String *call_e = NewStringf("%s(%s)", cxx_name, args);
-  String *body   = cpp_call_body(p, rt, call_e);
+  String *body   = cpp_call_body(p, rt, call_e, n);
 
   Printf(f_cpp_wrappers,
     "EMSCRIPTEN_KEEPALIVE %s %s(%s) {\n%s}\n",

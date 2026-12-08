@@ -20,6 +20,7 @@
 
 #include <emscripten/val.h>
 #include <emscripten/bind.h>
+#include <string>
 
 /* val.h declares EM_VAL (and the underlying `struct _EM_VAL`) inside
    namespace emscripten.  Bring both into global scope so the rest of
@@ -37,18 +38,11 @@ typedef ::emscripten::_EM_VAL SWIG_WASMJS_Object;
    that path.  The JS side reads `_swig_last_error_*` after each call
    to surface the failure. */
 static int  SWIG_lasterror_code = 0;
-static char SWIG_lasterror_msg[256] = "";
+static std::string SWIG_lasterror_msg;
 
 SWIGINTERN void SWIG_WASMJS_set_error(int code, const char *msg) {
   SWIG_lasterror_code = code;
-  if (msg) {
-    size_t n = 0;
-    while (msg[n] && n < sizeof(SWIG_lasterror_msg) - 1) ++n;
-    for (size_t i = 0; i < n; ++i) SWIG_lasterror_msg[i] = msg[i];
-    SWIG_lasterror_msg[n] = '\0';
-  } else {
-    SWIG_lasterror_msg[0] = '\0';
-  }
+  SWIG_lasterror_msg = msg ? msg : "";
 }
 
 /* The wrappers emit a `fail:` label after the regular return path
@@ -57,7 +51,7 @@ SWIGINTERN void SWIG_WASMJS_set_error(int code, const char *msg) {
    call and throws. */
 #define SWIG_fail                                       goto fail
 #define SWIG_exception_fail(code, msg)                  do { SWIG_WASMJS_set_error((code), (msg)); goto fail; } while (0)
-#define SWIG_exception(code, msg)                       do { SWIG_WASMJS_set_error((code), (msg)); } while (0)
+#define SWIG_exception(code, msg)                       do { SWIG_WASMJS_set_error((code), (msg)); goto fail; } while (0)
 #define SWIG_Error(code, msg)                           do { SWIG_WASMJS_set_error((code), (msg)); } while (0)
 
 #define SWIG_ConvertPtr(obj, pptr, type, flags)         SWIG_WASMJS_ConvertPtr(obj, (void**)(pptr), type, flags)
@@ -77,7 +71,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int swig_last_error_code(void) {
   return c;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* swig_last_error_msg(void) {
-  return SWIG_lasterror_msg;
+  return SWIG_lasterror_msg.c_str();
 }
 
 #ifndef SWIGINTERN
