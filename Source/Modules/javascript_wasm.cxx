@@ -2827,6 +2827,12 @@ int WASM_JS::top(Node *n) {
     Setattr(n, "wasm_js:f_stubs_preamble",  f_preamble);
     Setattr(n, "wasm_js:f_ts_alias_in",  f_ts_alias_in);
     Setattr(n, "wasm_js:f_ts_alias_out", f_ts_alias_out);
+  } else {
+    /* Without -stubs, %insert into the stub sections is accepted and dropped */
+    String *f_discard = NewString("");
+    const char *sections[] = {"stubs", "stubs_alias_in_table", "stubs_alias_out_table", "stubs_preamble", "ts_alias_in", "ts_alias_out"};
+    for (const char *section : sections)
+      Swig_register_filebyname(section, f_discard);
   }
 
   f_cpp_runtime  = NewString("");
