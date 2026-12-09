@@ -4275,6 +4275,24 @@ int WASM_JS::memberfunctionHandler(Node *n) {
   String *jsargs = js_arg_names(p);
   String *ret_t  = effective_return_ctype(rt, p);
   String *call_e = NewStringf("self->%s(%s)", cxx_name, args);
+  /* %extend: the body becomes a function of self, as in the other targets */
+  String *ext_code = GetFlag(n, "feature:extend") ? Getattr(n, "code") : 0;
+  if (ext_code) {
+    String *ext_name = NewStringf("swig_ext_%s_%s_%d", cmangle, mname, idx);
+    String *ext_parms = NewStringf("%s *self", class_cname);
+    for (Parm *q = p; q; q = nextSibling(q)) {
+      String *pdecl = SwigType_str(Getattr(q, "type"), Getattr(q, "name"));
+      Printf(ext_parms, ", %s", pdecl);
+      Delete(pdecl);
+    }
+    String *ext_ret = SwigType_str(rt, 0);
+    String *code = Copy(ext_code);
+    Replaceall(code, "$self", "self");
+    Printf(class_cpp_section, "SWIGINTERN %s %s(%s) %s\n", ext_ret, ext_name, ext_parms, code);
+    Delete(call_e);
+    call_e = NewStringf("%s(self%s%s)", ext_name, Len(args) > 0 ? ", " : "", args);
+    Delete(code); Delete(ext_ret); Delete(ext_parms); Delete(ext_name);
+  }
   String *body   = cpp_call_body(p, rt, call_e, n);
 
   /* Wrapper signature: self flows through as an EM_VAL handle just like
