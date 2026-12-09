@@ -1671,9 +1671,11 @@ void RUST::emitTyped(Node *n, const std::string &ename, int num_returns) {
 	all_vec = a[m].compare(0, 4, "Vec<") == 0;
 	if (all_vec) elems.insert(a[m].substr(4, a[m].size() - 5));
       }
-      /* Lists of numbers are values, not repetitions (offsets vs an increment) */
+      /* Lists of numbers, also nested ones, are values, not repetitions (offsets vs an increment) */
       std::string first = all_vec ? a[0].substr(4, a[0].size() - 5) : "";
-      if (!all_vec || first == "f64" || first == "i64" || first == "bool" || first == "String") continue;
+      std::string inner = first;
+      while (inner.compare(0, 4, "Vec<") == 0) inner = inner.substr(4, inner.size() - 5);
+      if (!all_vec || inner == "f64" || inner == "i64" || inner == "bool" || inner == "String") continue;
       for (size_t j = 0; !twin && j < ovs.size(); ++j) {
 	if (j == i || ovs[j].acc.size() <= p) continue;
 	std::set<std::string> sib(ovs[j].acc[p].begin(), ovs[j].acc[p].end());
