@@ -73,29 +73,29 @@ namespace Swig {
     }
     virtual ~DirectorException() throw() {}
     const char *what() const throw() { return swig_msg_.c_str(); }
-    static void raise(const char *msg) { throw DirectorException("SWIG:DirectorRuntimeError", msg); }
+    [[noreturn]] static void raise(const char *msg) { throw DirectorException("SWIG:DirectorRuntimeError", msg); }
   };
 
   class DirectorTypeMismatchException : public DirectorException {
   public:
     DirectorTypeMismatchException(const char *msg = "")
       : DirectorException("SWIG director type mismatch", msg) {}
-    static void raise(const char *msg) { throw DirectorTypeMismatchException(msg); }
-    static void raise(const char * /*error*/, const char *msg) { raise(msg); }
+    [[noreturn]] static void raise(const char *msg) { throw DirectorTypeMismatchException(msg); }
+    [[noreturn]] static void raise(const char * /*error*/, const char *msg) { raise(msg); }
   };
 
   class DirectorMethodException : public DirectorException {
   public:
     DirectorMethodException(const char *msg = "")
       : DirectorException("SWIG director method error", msg) {}
-    static void raise(const char *msg) { throw DirectorMethodException(msg); }
+    [[noreturn]] static void raise(const char *msg) { throw DirectorMethodException(msg); }
   };
 
   class DirectorPureVirtualException : public DirectorException {
   public:
     DirectorPureVirtualException(const char *msg = "")
       : DirectorException("SWIG director pure virtual method called", msg) {}
-    static void raise(const char *msg) { throw DirectorPureVirtualException(msg); }
+    [[noreturn]] static void raise(const char *msg) { throw DirectorPureVirtualException(msg); }
   };
 
 }  // namespace Swig
