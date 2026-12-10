@@ -116,6 +116,18 @@ private:
   /* Enum values known at generation time; enum_next < 0 once an initializer is not a literal */
   std::map<std::string, long long> enum_values;
   long long enum_next;
+  /* Named enums: a Rust enum when the API takes or returns one, else i64 constants */
+  struct EnumInfo {
+    std::string rname;
+    std::vector<std::pair<std::string, long long> > consts;
+    std::vector<std::string> variants;
+    bool ok, used;
+  };
+  std::map<std::string, EnumInfo> enums;
+  std::map<std::string, std::string> enum_of_const;
+  std::string cur_enum;
+  std::string enumType(SwigType *r);
+  void emitEnums();
   std::set<std::string> joins;
   std::string fail_type;
   /* Wrapped classes derived (directly or not) from a class, by Rust name */
@@ -318,6 +330,7 @@ int RUST::top(Node *n) {
   Printf(f_rs, "    use super::{ffi, rt};\n");
   Printf(f_rs, "%s", f_rs_raw);
   Printf(f_rs, "}\n\n");
+  emitEnums();
   Printf(f_rs, "/// Kinds of argument values, used to resolve overloads at compile time\n");
   Printf(f_rs, "pub mod kind {\n");
   Printf(f_rs, "    pub use super::rt::kind::*;\n");
@@ -753,7 +766,59 @@ int RUST::variableWrapper(Node *n) {
 
 int RUST::enumDeclaration(Node *n) {
   enum_next = 0;
-  return Language::enumDeclaration(n);
+  String *et = Getattr(n, "enumtype");
+  String *sym = Getattr(n, "sym:name");
+  cur_enum = et && sym && !GetFlag(n, "unnamedinstance") ? Char(et) : "";
+  if (!cur_enum.empty()) {
+    EnumInfo &e = enums[cur_enum];
+    e.rname = ident(Char(sym));
+    e.ok = true;
+    e.used = false;
+  }
+  int r = Language::enumDeclaration(n);
+  cur_enum.clear();
+  return r;
+}
+
+/* Enums the API uses become Rust enums, with typed constants; the others stay i64 constants */
+void RUST::emitEnums() {
+  for (std::map<std::string, EnumInfo>::iterator it = enums.begin(); it != enums.end(); ++it) {
+    EnumInfo &e = it->second;
+    std::set<long long> vals;
+    bool distinct = e.consts.size() == e.variants.size();
+    for (size_t i = 0; distinct && i < e.consts.size(); ++i) distinct = vals.insert(e.consts[i].second).second;
+    if (!(e.used && e.ok && distinct)) {
+      for (size_t i = 0; i < e.consts.size(); ++i)
+	Printf(f_rs_globals, "\npub const %s: i64 = %lld;\n", e.consts[i].first.c_str(), e.consts[i].second);
+      continue;
+    }
+    const char *r = e.rname.c_str();
+    std::string vs, arms;
+    for (size_t i = 0; i < e.consts.size(); ++i) {
+      char b[64];
+      sprintf(b, " = %lld,\n", e.consts[i].second);
+      vs += "    " + e.variants[i] + b;
+      sprintf(b, "%lld", e.consts[i].second);
+      arms += std::string("                ") + b + " => Some(" + e.rname + "::" + e.variants[i] + "),\n";
+    }
+    Printf(f_rs_kinds, "    pub struct %s;\n", r);
+    Printf(f_rs_globals, "\n#[allow(non_camel_case_types)]\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\n#[repr(i64)]\npub enum %s {\n%s}\n\n", r, vs.c_str());
+    Printf(f_rs_globals, "impl rt::HasKind for %s {\n    type K = kind::%s;\n}\n\n", r, r);
+    Printf(f_rs_globals, "impl rt::ToRV for %s {\n    fn to_rv(&self) -> rt::RV {\n        rt::ToRV::to_rv(&(*self as i64))\n    }\n}\n\n", r);
+    Printf(f_rs_globals, "impl rt::FromRV for %s {\n    fn from_rv(v: rt::RVRef) -> Option<Self> {\n        match <i64 as rt::FromRV>::from_rv(v)? {\n%s                _ => None,\n        }\n    }\n}\n", r, arms.c_str());
+    for (size_t i = 0; i < e.consts.size(); ++i)
+      Printf(f_rs_globals, "\npub const %s: %s = %s::%s;\n", e.consts[i].first.c_str(), r, r, e.variants[i].c_str());
+  }
+}
+
+/* Rust enum for a resolved enum type, or "" */
+std::string RUST::enumType(SwigType *r) {
+  std::string t = Char(r);
+  if (t.compare(0, 5, "enum ") == 0) t = t.substr(5);
+  std::map<std::string, EnumInfo>::iterator e = enums.find(t);
+  if (e == enums.end() || !e->second.ok || e->second.consts.empty()) return "";
+  e->second.used = true;
+  return e->second.rname;
 }
 
 int RUST::enumvalueDeclaration(Node *n) {
@@ -770,6 +835,12 @@ int RUST::enumvalueDeclaration(Node *n) {
     enum_values[Char(Getattr(n, "sym:name"))] = enum_next;
     enum_values[Char(Getattr(n, "name"))] = enum_next;
     enum_next++;
+  }
+  if (!cur_enum.empty()) {
+    EnumInfo &e = enums[cur_enum];
+    if (enum_next < 0) e.ok = false;
+    enum_of_const[Char(Getattr(n, "sym:name"))] = cur_enum;
+    e.variants.push_back(ident(Char(Getattr(n, "name"))));
   }
   return Language::enumvalueDeclaration(n);
 }
@@ -813,10 +884,14 @@ int RUST::constantWrapper(Node *n) {
     /* Typed: a const when the value is known here, else a getter */
     std::string rs = ident(Char(symname));
     std::map<std::string, long long>::iterator ev = enum_values.find(Char(symname));
-    std::string out = rsOut(type);
+    std::map<std::string, std::string>::iterator eo = enum_of_const.find(Char(symname));
+    std::string out = eo == enum_of_const.end() ? rsOut(type) : "";
     if (!global_names.count(rs)) {
       global_names.insert(rs);
-      if (ev != enum_values.end()) {
+      if (ev != enum_values.end() && eo != enum_of_const.end()) {
+	/* Emitted at the end, once it is known whether the API uses the enum */
+	enums[eo->second].consts.push_back(std::make_pair(rs, ev->second));
+      } else if (ev != enum_values.end()) {
 	Printf(f_rs_globals, "\npub const %s: i64 = %lld;\n", rs.c_str(), ev->second);
       } else if (!out.empty()) {
 	Printf(f_rs_globals, "\npub fn %s() -> %s {\n    rt::out1(rt::call_or_panic(ffi::swigrs_%s, vec![], 1))\n}\n", rs.c_str(), out.c_str(), Char(cname));
@@ -1207,7 +1282,8 @@ std::string RUST::rsOut(SwigType *t) {
   } else {
     SwigType *r = SwigType_typedef_resolve_all(b);
     if (SwigType_isenum(r)) {
-      out = "i64";
+      out = enumType(r);
+      if (out.empty()) out = "i64";
     } else if (SwigType_istemplate(r)) {
       String *prefix = SwigType_templateprefix(r);
       List *args = templateArgs(r);
@@ -1247,7 +1323,8 @@ std::vector<std::string> RUST::rsAccept(SwigType *t) {
   } else {
     SwigType *r = SwigType_typedef_resolve_all(b);
     if (SwigType_isenum(r)) {
-      acc.push_back("i64");
+      std::string e = enumType(r);
+      acc.push_back(e.empty() ? "i64" : e);
     } else if (SwigType_istemplate(r)) {
       String *prefix = SwigType_templateprefix(r);
       List *args = templateArgs(r);
