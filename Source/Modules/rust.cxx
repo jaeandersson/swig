@@ -1582,10 +1582,24 @@ std::string RUST::emitGroup(std::vector<Overload> &ovs, const std::string &base,
 	  Printf(stderr, "UNREACHABLE %s %d %s %s\n", base.c_str(), k, ovs[i].nin == forms.rbegin()->first ? "PREFIX" : "OTHER", decl);
 	  Delete(decl);
 	}
+  /* _with also reaches an overload with an arity of no form: its missing trailing arguments are None */
+  std::vector<Overload> padded(ovs);
+  for (size_t i = 0; i < padded.size(); ++i)
+    padded[i].acc.resize(kmax);
   for (std::map<int, std::string>::iterator f = forms.begin(); f != forms.end(); ++f) {
-    std::vector<Overload *> cands;
+    std::vector<Overload *> cands, pads;
     for (size_t i = 0; i < ovs.size(); ++i)
-	if (ovs[i].req <= f->first && f->first <= ovs[i].nin) cands.push_back(&ovs[i]);
+      if (ovs[i].req <= f->first && f->first <= ovs[i].nin)
+	cands.push_back(&ovs[i]);
+      else if (f->first == kmax && kmax != kmin && ovs[i].nin < kmax && !forms.count(ovs[i].nin))
+	pads.push_back(&padded[i]);
+    /* A position taking anything cannot also dispatch on kind: no padding then */
+    bool star = false;
+    for (size_t c = 0; c < cands.size(); ++c)
+      for (size_t p = 0; p < pads.size(); ++p)
+	for (int i = 0; i < f->first; ++i)
+	  if (joined(cands[c]->acc[i]) != joined(pads[p]->acc[i]) && (joined(cands[c]->acc[i]) == "*|" || joined(pads[p]->acc[i]) == "*|")) star = true;
+    if (!star) cands.insert(cands.end(), pads.begin(), pads.end());
     code += emitForm(ident(f->second), f->first, cands, ename, num_returns, member);
   }
   return code;
