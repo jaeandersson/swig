@@ -966,25 +966,25 @@ pub mod rt {
 
     impl<K: AsRef<str>, V: DictValue> DictValue for HashMap<K, V> {
         fn into_boxed(self) -> Box<dyn ToRV> {
-            Box::new(Dict(self.into_iter().map(|(k, v)| (k.as_ref().to_string(), v.into_boxed())).collect()))
+            Box::new(Dict(self.into_iter().map(|(k, v)| (k.as_ref().to_string(), std::rc::Rc::from(v.into_boxed()))).collect()))
         }
     }
 
     impl<K: AsRef<str>, V: DictRef> DictRef for HashMap<K, V> {
         fn boxed(&self) -> Box<dyn ToRV> {
-            Box::new(Dict(self.iter().map(|(k, v)| (k.as_ref().to_string(), v.boxed())).collect()))
+            Box::new(Dict(self.iter().map(|(k, v)| (k.as_ref().to_string(), std::rc::Rc::from(v.boxed()))).collect()))
         }
     }
 
     impl<K: AsRef<str>, V: DictValue> DictValue for BTreeMap<K, V> {
         fn into_boxed(self) -> Box<dyn ToRV> {
-            Box::new(Dict(self.into_iter().map(|(k, v)| (k.as_ref().to_string(), v.into_boxed())).collect()))
+            Box::new(Dict(self.into_iter().map(|(k, v)| (k.as_ref().to_string(), std::rc::Rc::from(v.into_boxed()))).collect()))
         }
     }
 
     impl<K: AsRef<str>, V: DictRef> DictRef for BTreeMap<K, V> {
         fn boxed(&self) -> Box<dyn ToRV> {
-            Box::new(Dict(self.iter().map(|(k, v)| (k.as_ref().to_string(), v.boxed())).collect()))
+            Box::new(Dict(self.iter().map(|(k, v)| (k.as_ref().to_string(), std::rc::Rc::from(v.boxed()))).collect()))
         }
     }
 
@@ -995,14 +995,20 @@ pub mod rt {
     }
 
     /// Dictionary of values of any type, e.g. options; built with dict!
-    pub struct Dict(pub Vec<(String, Box<dyn ToRV>)>);
+    #[derive(Clone)]
+    pub struct Dict(pub Vec<(String, std::rc::Rc<dyn ToRV>)>);
 
     impl Dict {
         pub fn new() -> Self {
             Dict(Vec::new())
         }
+        /// Sets key, replacing an earlier value
         pub fn insert(&mut self, key: &str, value: impl DictValue) {
-            self.0.push((key.to_string(), value.into_boxed()));
+            let v = std::rc::Rc::from(value.into_boxed());
+            match self.0.iter_mut().find(|(k, _)| k == key) {
+                Some(e) => e.1 = v,
+                None => self.0.push((key.to_string(), v)),
+            }
         }
     }
 
