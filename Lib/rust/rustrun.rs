@@ -513,6 +513,42 @@ pub mod rt {
         Object(Object),
     }
 
+    /// Numbers compare by value, as in Python: stats["iter_count"] < 10
+    impl PartialOrd for Value {
+        fn partial_cmp(&self, o: &Value) -> Option<std::cmp::Ordering> {
+            match (self, o) {
+                (Value::Str(a), Value::Str(b)) => a.partial_cmp(b),
+                _ => self.as_f64()?.partial_cmp(&o.as_f64()?),
+            }
+        }
+    }
+
+    macro_rules! value_cmp {
+        ($($t:ty),*) => {$(
+            impl PartialEq<$t> for Value {
+                fn eq(&self, o: &$t) -> bool {
+                    self.as_f64() == Some(*o as f64)
+                }
+            }
+            impl PartialOrd<$t> for Value {
+                fn partial_cmp(&self, o: &$t) -> Option<std::cmp::Ordering> {
+                    self.as_f64()?.partial_cmp(&(*o as f64))
+                }
+            }
+            impl PartialEq<Value> for $t {
+                fn eq(&self, o: &Value) -> bool {
+                    o == self
+                }
+            }
+            impl PartialOrd<Value> for $t {
+                fn partial_cmp(&self, o: &Value) -> Option<std::cmp::Ordering> {
+                    o.partial_cmp(self).map(std::cmp::Ordering::reverse)
+                }
+            }
+        )*};
+    }
+    value_cmp!(i32, i64, f64);
+
     /// A wrapped object of any class, shared between clones
     #[derive(Clone)]
     pub struct Object(std::rc::Rc<Handle>);
