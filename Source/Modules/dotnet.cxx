@@ -107,6 +107,7 @@ private:
   String *moduleclass_name;
   String *dll_name;
   String *dict_type;        /* %pragma(dotnet) dicttype: class of dicts typed as object */
+  String *map_class;        /* %pragma(dotnet) mapclass: generic class C<V> for string-keyed maps */
   String *class_name;
   Node *class_node;
   bool class_has_destructor;
@@ -181,7 +182,7 @@ private:
 
 DOTNET::DOTNET() :
   f_begin(0), f_runtime(0), f_header(0), f_wrappers(0), f_init(0), f_initbeforefunc(0),
-  f_directors(0), f_directors_h(0), f_cs_runtime(0), dict_type(0), f_cs_code(0), f_cs_module(0), f_cs_factories(0), f_cs_native(0),
+  f_directors(0), f_directors_h(0), f_cs_runtime(0), dict_type(0), map_class(0), f_cs_code(0), f_cs_module(0), f_cs_factories(0), f_cs_native(0),
   f_cs_classes(0), f_cs_globals(0), f_cs_register(0), f_cs_init(0), module_name(0), ns_name(0), moduleclass_name(0), dll_name(0),
   class_name(0), class_node(0), class_has_destructor(false), class_proxycode(0),
   cur_kind(CK_GLOBAL), cur_name(0), enum_next(0), overridable_params(false) {
@@ -235,6 +236,10 @@ int DOTNET::pragmaDirective(Node *n) {
   if (!ImportMode && Strcmp(Getattr(n, "lang"), "dotnet") == 0 && Strcmp(Getattr(n, "name"), "dicttype") == 0) {
     Delete(dict_type);
     dict_type = NewString(Getattr(n, "value"));
+  }
+  if (!ImportMode && Strcmp(Getattr(n, "lang"), "dotnet") == 0 && Strcmp(Getattr(n, "name"), "mapclass") == 0) {
+    Delete(map_class);
+    map_class = NewString(Getattr(n, "value"));
   }
   return Language::pragmaDirective(n);
 }
@@ -1174,7 +1179,8 @@ static List *templateArgs(SwigType *r) {
 std::string DOTNET::csType(SwigType *t, bool out) {
   SwigType *b = bareType(t);
   std::string r;
-  String *tm = out ? lookupTypemap("csouttype", b) : 0;
+  /* values C++ hands to C# (results, director arguments) take the named result types */
+  String *tm = (out || overridable_params) ? lookupTypemap("csouttype", b) : 0;
   if (!tm) tm = lookupTypemap("cstype", b);
   if (tm) {
     r = Char(tm);
@@ -1190,7 +1196,10 @@ std::string DOTNET::csType(SwigType *t, bool out) {
 	if (!e.empty()) r = (out ? "System.Collections.Generic.List<" : overridable_params ? "System.Collections.Generic.IReadOnlyList<" : "System.Collections.Generic.IEnumerable<") + e + ">";
       } else if (Strcmp(prefix, "std::map") == 0 && Len(args) >= 2) {
 	std::string k = csType(Getitem(args, 0), out), v = csType(Getitem(args, 1), out);
-	if (k == "string" && !v.empty()) r = (out ? "System.Collections.Generic.Dictionary<string, " : "System.Collections.Generic.IDictionary<string, ") + v + ">";
+	if (k == "string" && !v.empty()) {
+	  if (map_class) r = std::string(Char(map_class)) + "<" + v + ">";
+	  else r = (out ? "System.Collections.Generic.Dictionary<string, " : "System.Collections.Generic.IDictionary<string, ") + v + ">";
+	}
       } else if (Strcmp(prefix, "std::pair") == 0 && Len(args) == 2) {
 	std::string a = csType(Getitem(args, 0), out), c = csType(Getitem(args, 1), out);
 	if (!a.empty() && !c.empty()) r = "(" + a + ", " + c + ")";
