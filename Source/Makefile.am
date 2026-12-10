@@ -80,6 +80,7 @@ eswig_SOURCES =	CParse/cscanner.c		\
 		Modules/xml.cxx			\
 		Modules/embind.cxx		\
 		Modules/julia.cxx		\
+		Modules/haskell.cxx		\
 		Modules/rust.cxx		\
 		Modules/dotnet.cxx		\
 		Preprocessor/cpp.c		\
