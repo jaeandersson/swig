@@ -3878,6 +3878,7 @@ void Language::populate_docParmList(Node *n) {
          SwigType *type = Getattr(n, "type");
          if (type) {
            Node *nn = classLookup(type);
+           if (!nn) nn = enumLookup(type);
            type_str = nn ? Getattr(nn, "sym:name") : SwigType_str(type, 0);  
          }       
       }
@@ -3911,6 +3912,8 @@ void Language::populate_docParmList(Node *n) {
           } else {
             SwigType *type = Getattr(pj, "type");
             Node *nn = classLookup(type);
+            /* An enum is named by its own name, as a class */
+            if (!nn) nn = enumLookup(type);
             type_str = nn ? Copy(Getattr(nn, "sym:name")) : SwigType_str(type, 0);
           }
           Setattr(node, "type", type_str);
