@@ -62,6 +62,7 @@ public:
   DOTNET();
   virtual void main(int argc, char *argv[]);
   virtual int top(Node *n);
+  virtual int pragmaDirective(Node *n);
   virtual int functionWrapper(Node *n);
   virtual int variableWrapper(Node *n);
   virtual int constantWrapper(Node *n);
@@ -105,6 +106,7 @@ private:
   String *ns_name;
   String *moduleclass_name;
   String *dll_name;
+  String *dict_type;        /* %pragma(dotnet) dicttype: class of dicts typed as object */
   String *class_name;
   Node *class_node;
   bool class_has_destructor;
@@ -179,7 +181,7 @@ private:
 
 DOTNET::DOTNET() :
   f_begin(0), f_runtime(0), f_header(0), f_wrappers(0), f_init(0), f_initbeforefunc(0),
-  f_directors(0), f_directors_h(0), f_cs_runtime(0), f_cs_code(0), f_cs_module(0), f_cs_factories(0), f_cs_native(0),
+  f_directors(0), f_directors_h(0), f_cs_runtime(0), dict_type(0), f_cs_code(0), f_cs_module(0), f_cs_factories(0), f_cs_native(0),
   f_cs_classes(0), f_cs_globals(0), f_cs_register(0), f_cs_init(0), module_name(0), ns_name(0), moduleclass_name(0), dll_name(0),
   class_name(0), class_node(0), class_has_destructor(false), class_proxycode(0),
   cur_kind(CK_GLOBAL), cur_name(0), enum_next(0), overridable_params(false) {
@@ -227,6 +229,14 @@ std::string DOTNET::csMember(const std::string &name) {
   for (const char **k = cs_reserved_members; *k; ++k)
     if (name == *k) return name + "_";
   return csIdent(name);
+}
+
+int DOTNET::pragmaDirective(Node *n) {
+  if (!ImportMode && Strcmp(Getattr(n, "lang"), "dotnet") == 0 && Strcmp(Getattr(n, "name"), "dicttype") == 0) {
+    Delete(dict_type);
+    dict_type = NewString(Getattr(n, "value"));
+  }
+  return Language::pragmaDirective(n);
 }
 
 int DOTNET::top(Node *n) {
@@ -314,6 +324,7 @@ int DOTNET::top(Node *n) {
   Printf(f_cs, "// Do not make changes to this file unless you know what you are doing.\n\n");
   Printf(f_cs, "#pragma warning disable 108, 114, 660, 661, 1591, 3021, 8981\n\n");
   Printf(f_cs, "namespace %s {\n\n", ns_name);
+  Replaceall(f_cs_runtime, "$dicttype", dict_type ? dict_type : "System.Collections.Generic.Dictionary<string, object>");
   Printf(f_cs, "%s\n", f_cs_runtime);
   Printf(f_cs, "internal static class SwigNative {\n");
   Printf(f_cs, "  internal const string Lib = \"%s\";\n", dll_name);

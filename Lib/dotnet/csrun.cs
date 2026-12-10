@@ -661,7 +661,7 @@ public static class SwigRT {
       case STR: return Str(v);
       case LIST: return new System.Collections.Generic.List<object>(ListItems(v, typeof(object)));
       case DICT: {
-        var d = new System.Collections.Generic.Dictionary<string, object>();
+        var d = new $dicttype();
         ulong n = (ulong)swig_rv_len(v);
         for (ulong i = 0; i < n; ++i) d[Key(v, i)] = Generic(swig_rv_item(v, (System.UIntPtr)i));
         return d;
