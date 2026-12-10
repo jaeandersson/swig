@@ -716,6 +716,19 @@ protected:
     return checkAttribute(q, "tmap:in:numinputs", "0");
   }
 
+  /* Attach the in typemaps; the parms after the first of a multi-argument
+     typemap take no JS argument of their own (numinputs=0, wasmjs:in:follower) */
+  void attach_in(ParmList *p) {
+    Swig_typemap_attach_parms("in", p, 0);
+    for (Parm *q = p; q;) {
+      Parm *nx = Getattr(q, "tmap:in") ? Getattr(q, "tmap:in:next") : nextSibling(q);
+      for (q = nextSibling(q); q && q != nx; q = nextSibling(q)) {
+        Setattr(q, "tmap:in:numinputs", "0");
+        Setattr(q, "wasmjs:in:follower", "1");
+      }
+    }
+  }
+
   /* Obj-name for the input-side (wasm-export signature) variable for a
      parm at survivor-index s. The survivor index advances only for parms
      that ARE in the input signature, so numinputs=0 parms don't take a
@@ -728,7 +741,7 @@ protected:
      filled. */
   String *parm_decls(ParmList *p) {
     Swig_typemap_attach_parms("ctype", p, 0);
-    Swig_typemap_attach_parms("in", p, 0);   // for numinputs check
+    attach_in(p);   // for numinputs check
     String *out = NewString("");
     int s = 0;  // survivor index (only advances for parms in the C sig)
     for (Parm *q = p; q; q = nextSibling(q)) {
@@ -782,7 +795,7 @@ protected:
      wrong -- numinputs=0 typemaps with $input references shouldn't
      exist in practice. */
   String *parm_prologue(ParmList *p) {
-    Swig_typemap_attach_parms("in", p, 0);
+    attach_in(p);
     String *out = NewString("");
     int s = 0;       // 0-based JS-arg index (a0, a1, ...)
     int argnum = 1;  // 1-based SWIG argnum for typemap_locals mangling
@@ -797,6 +810,12 @@ protected:
         // site (parm_args) can reference it without scope hopping.
         Printf(out, "  %s %s;\n", ltype, lname);
         Delete(ltype);
+        // The locals of the other parms of a multi-argument typemap
+        for (Parm *f = nextSibling(q); f && Getattr(f, "wasmjs:in:follower") && f != Getattr(q, "tmap:in:next"); f = nextSibling(f)) {
+          String *flt = SwigType_lstr(Getattr(f, "type"), 0);
+          Printf(out, "  %s %s;\n", flt, Getattr(f, "lname"));
+          Delete(flt);
+        }
 
         // Make a working copy of the body — we may rewrite identifiers
         // in it as we emit `(T m)` locals.  Function scope, not block
@@ -838,7 +857,7 @@ protected:
   /* Emit per-parm freearg blocks, $input substituted to obj<S>. */
   String *parm_freeargs(ParmList *p) {
     Swig_typemap_attach_parms("freearg", p, 0);
-    Swig_typemap_attach_parms("in", p, 0);   // for numinputs check
+    attach_in(p);   // for numinputs check
     String *out = NewString("");
     int s = 0;
     for (Parm *q = p; q; q = nextSibling(q)) {
@@ -863,7 +882,7 @@ protected:
      gave the local pointer type (T* arg1) but the wrapped function takes
      T&.  Attach is idempotent so order vs. parm_prologue doesn't matter. */
   String *parm_args(ParmList *p) {
-    Swig_typemap_attach_parms("in", p, 0);
+    attach_in(p);
     String *out = NewString("");
     int s = 0;        // survivor index for obj<S>
     bool first = true;
@@ -872,9 +891,15 @@ protected:
       bool skip_obj = is_in_numinputs0(q);
       if (!first) Printv(out, ", ", NIL);
       first = false;
-      if (tm) {
+      if (tm || Getattr(q, "wasmjs:in:follower")) {
         SwigType *t = Getattr(q, "type");
         if (SwigType_isreference(t)) Printv(out, "*", NIL);
+        if (SwigType_ispointer(t)) {
+          // The local drops the qualifiers (T** for const T**): cast back
+          String *ls = SwigType_lstr(t, 0), *ts = SwigType_str(t, 0);
+          if (Strcmp(ls, ts) != 0) Printf(out, "(%s)", ts);
+          Delete(ls); Delete(ts);
+        }
         Printv(out, Getattr(q, "lname"), NIL);
       } else {
         String *oname = obj_name(s);
@@ -893,7 +918,7 @@ protected:
      to be the malloc'd buffer (e.g. `__ps1`) while the body references
      the canonical `a0`, leaving the param unused and `a0` undefined. */
   String *js_arg_names(ParmList *p) {
-    Swig_typemap_attach_parms("in", p, 0);
+    attach_in(p);
     String *out = NewString("");
     int s = 0;
     for (Parm *q = p; q; q = nextSibling(q)) {
@@ -911,7 +936,7 @@ protected:
      memberfunctionHandler / constructorHandler / etc. where
      emit_js_body's richer typemap-aware path is overkill. */
   String *js_call_args(ParmList *p) {
-    Swig_typemap_attach_parms("in", p, 0);
+    attach_in(p);
     String *out = NewString("");
     int s = 0;
     for (Parm *q = p; q; q = nextSibling(q)) {
@@ -938,7 +963,7 @@ protected:
      Must mirror js_arg_names exactly so the dispatcher's
      `args.length` case key matches what the user actually passes. */
   int parm_arity_js(ParmList *p) {
-    Swig_typemap_attach_parms("in", p, 0);
+    attach_in(p);
     int n = 0;
     for (Parm *q = p; q; q = nextSibling(q)) {
       if (is_in_numinputs0(q)) continue;
@@ -1103,7 +1128,7 @@ protected:
     Swig_typemap_attach_parms("jsin",  p, 0);
     Swig_typemap_attach_parms("jsarg", p, 0);
     Swig_typemap_attach_parms("jsfree", p, 0);
-    Swig_typemap_attach_parms("in",    p, 0);
+    attach_in(p);
     Swig_typemap_attach_parms("ctype", p, 0);
 
     String *out = NewString("");
@@ -1781,7 +1806,7 @@ protected:
        the return type (the `&OUTPUT` / `SWIG_OUTPUT` convention used
        by output-argument methods). */
     if (pj) {
-      Swig_typemap_attach_parms("in", pj, 0);
+      attach_in(pj);
       Swig_typemap_attach_parms("argout", pj, 0);
     }
     /* Collect TS types for `argout` parms (output-by-reference).  These
@@ -2556,7 +2581,7 @@ int WASM_JS::classDirectorMethod(Node *n, Node *parent, String *super) {
   // parms) are available below.  directorout is looked up downstream
   // via Swig_typemap_lookup (single value -- not per-parm).
   Swig_director_parms_fixup(l);
-  Swig_typemap_attach_parms("in", l, 0);
+  attach_in(l);
   Swig_typemap_attach_parms("directorin", l, 0);
 
   Wrapper *w = NewWrapper();
@@ -2621,7 +2646,9 @@ int WASM_JS::classDirectorMethod(Node *n, Node *parent, String *super) {
   String *args_build = NewString("");
   Printf(args_build, "    emscripten::val __args = emscripten::val::array();\n");
   int idx = 0;
-  for (Parm *p = l; p; p = nextSibling(p)) {
+  for (Parm *p = l, *pn = 0; p; p = pn) {
+    // A multi-argument directorin typemap converts its parms to one JS argument
+    pn = Getattr(p, "tmap:directorin") ? Getattr(p, "tmap:directorin:next") : nextSibling(p);
     if (checkAttribute(p, "tmap:in:numinputs", "0")) continue;
     SwigType *pt = Getattr(p, "type");
     String *tm = Getattr(p, "tmap:directorin");
