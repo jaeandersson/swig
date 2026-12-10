@@ -3869,6 +3869,11 @@ void Language::populate_docParmList(Node *n) {
     if (!is_void) {
       Hash *node = NewHash();
       String *type_str = Getattr(n, "tmap:out:doc");
+      /* An "outdoc" typemap names the result where the "out" typemap carries no doc */
+      if (!type_str) {
+        Swig_typemap_lookup("outdoc", n, "", 0);
+        type_str = Getattr(n, "tmap:outdoc:doc");
+      }
       if (!type_str) {
          SwigType *type = Getattr(n, "type");
          if (type) {
