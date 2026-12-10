@@ -1715,6 +1715,8 @@ std::string RUST::emitGroup(std::vector<Overload> &ovs, const std::string &base,
 void RUST::emitTyped(Node *n, const std::string &ename, int num_returns) {
   /* Destructors run from Drop */
   if (Cmp(Getattr(n, "nodeType"), "destructor") == 0) return;
+  /* %feature("rust:raw"): only the raw:: entry, for a hand-written layer */
+  if (GetFlag(n, "feature:rust:raw")) return;
   /* Overloads in the order the C++ dispatcher tries them */
   std::vector<Node *> nodes;
   if (Getattr(n, "sym:overloaded")) {

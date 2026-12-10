@@ -60,6 +60,7 @@ pub mod rt {
         pub fn swig_rv_new_dict() -> *mut SwigRV;
         pub fn swig_rv_dict_push(d: *mut SwigRV, key: *const c_char, n: usize, item: *mut SwigRV);
         pub fn swig_rv_new_ptr(ptr: *mut c_void, ty: *mut c_void, own: c_int) -> *mut SwigRV;
+        pub fn swig_rv_new_f64_buffer(p: *mut f64, n: i64) -> *mut SwigRV;
         pub fn swig_rv_new_fun(ctx: *mut c_void, invoke: InvokeFn, drop: DropFn) -> *mut SwigRV;
         pub fn swig_rv_kind(v: *const SwigRV) -> c_int;
         pub fn swig_rv_elem(v: *const SwigRV) -> c_int;
@@ -158,6 +159,10 @@ pub mod rt {
         }
         pub fn nil() -> RV {
             RV(unsafe { swig_rv_new_nil() })
+        }
+        /// Storage of n f64 lent to C++ (not copied); the caller keeps it alive while C++ uses it
+        pub fn f64_buffer(p: *mut f64, n: usize) -> RV {
+            RV(unsafe { swig_rv_new_f64_buffer(p, n as i64) })
         }
         pub fn list(items: Vec<RV>) -> RV {
             unsafe {
