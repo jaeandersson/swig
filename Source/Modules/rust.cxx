@@ -1456,6 +1456,11 @@ bool RUST::overloadInfo(Node *n, Overload &o) {
   return true;
 }
 
+static std::string replaceAll(std::string s, const std::string &from, const std::string &to) {
+  for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size()) s.replace(p, from.size(), to);
+  return s;
+}
+
 /* Expression converting the outputs vector o to outs */
 static std::string takeExpr(const std::vector<std::string> &outs) {
   if (outs.empty()) return "{ let _ = o; }";
@@ -1610,6 +1615,26 @@ std::string RUST::emitForm(const std::string &rname, int k, const std::vector<Ov
     take = takeExpr(cands[0]->outs);
   }
 
+  /* %feature("rust:after"): code run after a successful call, shared by the candidates */
+  std::string after;
+  for (size_t c = 0; c < cands.size(); ++c) {
+    String *a = Getattr(cands[c]->n, "feature:rust:after");
+    std::string as = a ? Char(a) : "";
+    if (c == 0) after = as;
+    else if (as != after) after.clear();
+  }
+  if (!after.empty()) {
+    after = replaceAll(after, "$self", member ? "self" : "()");
+    after = replaceAll(after, "$result", "r");
+    after = replaceAll(after, "$caller", "std::panic::Location::caller()");
+    for (int i = std::min(k, 9); i >= 1; --i) {
+      char d[8], a[8];
+      sprintf(d, "$%d", i);
+      sprintf(a, "a%d", i - 1);
+      after = replaceAll(after, d, a);
+    }
+  }
+
   char nr[16];
   sprintf(nr, "%d", num_returns);
   /* Panics report the caller's line */
@@ -1617,11 +1642,13 @@ std::string RUST::emitForm(const std::string &rname, int k, const std::vector<Ov
   if (result) {
     code += "Result<" + out + ", rt::Error>" + where + " {\n";
     code += "        let o = rt::call(ffi::" + ename + ", vec![" + args + "], " + nr + ")?;\n";
-    code += "        Ok(" + take + ")\n";
+    if (after.empty()) code += "        Ok(" + take + ")\n";
+    else code += "        let r = " + take + ";\n        { " + after + " }\n        Ok(r)\n";
   } else {
     code += out + where + " {\n";
     code += "        let o = rt::call_or_panic(ffi::" + ename + ", vec![" + args + "], " + nr + ");\n";
-    code += "        " + take + "\n";
+    if (after.empty()) code += "        " + take + "\n";
+    else code += "        let r = " + take + ";\n        { " + after + " }\n        r\n";
   }
   code += "    }\n";
   return code;
