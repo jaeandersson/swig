@@ -1019,6 +1019,7 @@ int RUST::classDirectorMethod(Node *n, Node *parent, String *super) {
     Swig_director_parms_fixup(l);
     Swig_typemap_attach_parms("in", l, 0);
     Swig_typemap_attach_parms("directorin", l, w);
+    Swig_typemap_attach_parms("rstype", l, 0);
     String *wrap_args = NewString("");
     String *arglist = NewString("");
     int idx = 0;
@@ -1041,7 +1042,9 @@ int RUST::classDirectorMethod(Node *n, Node *parent, String *super) {
       Replaceall(tm, "$owner", "0");
       Printf(wrap_args, "SwigRV *%s = 0;\n%s\n", source, tm);
       Printf(arglist, "%s%s", Len(arglist) ? ", " : "", source);
-      dm.args.push_back(rsOut(Getattr(p, "type")));
+      /* A (multi-argument) rstype typemap names the Rust type, e.g. buffers lent for the call */
+      String *rst = Getattr(p, "tmap:rstype");
+      dm.args.push_back(rst ? std::string(Char(rst)) : rsOut(Getattr(p, "type")));
       dm.names.push_back(Getattr(p, "name") ? ident(Char(Getattr(p, "name"))) : "");
       Delete(tm);
       p = Getattr(p, "tmap:directorin:next");
@@ -1860,13 +1863,20 @@ void RUST::emitDirectorTrait(Node *n, String *rname) {
     arms += "                \"" + ms[i].name + "\" => Box::new(imp." + fname + "(" + args + ")),\n";
   }
   Printf(f_rs_classes, "/// Overridable methods of %s; a method left out runs the C++ implementation\n", rname);
+  decls += "    /// The " + std::string(Char(rname)) + " this implementation belongs to, e.g. to call its methods\n";
+  decls += "    #[track_caller]\n    fn base(&self) -> rt::Borrowed<'_, " + std::string(Char(rname)) + "> where Self: Sized {\n";
+  decls += "        rt::Borrowed::new(" + std::string(Char(rname)) + " { h: rt::director_self(self as *const Self as *const std::ffi::c_void) })\n    }\n";
   Printf(f_rs_classes, "#[allow(unused_variables)]\npub trait %s: Send + Sync + 'static {\n%s}\n\n", trait.c_str(), decls.c_str());
   Printf(f_rs_classes, "impl %s {\n", rname);
   Printf(f_rs_classes, "    /// A %s whose virtual methods are implemented by imp\n", rname);
   Printf(f_rs_classes, "    pub fn from_impl(imp: impl %s) -> %s {\n", trait.c_str(), rname);
+  Printf(f_rs_classes, "        let imp = Box::new(imp);\n");
+  Printf(f_rs_classes, "        let key = &*imp as *const _ as *const std::ffi::c_void;\n");
+  Printf(f_rs_classes, "        let reg = rt::DirectorSelf::new(key);\n");
   Printf(f_rs_classes, "        let f = rt::director_fn(Box::new(move |m: &str, a: &[rt::RVRef]| -> Box<dyn rt::ToRV> {\n");
-  Printf(f_rs_classes, "            let _ = a;\n            match m {\n%s                _ => rt::director_base(),\n            }\n        }));\n", arms.c_str());
-  Printf(f_rs_classes, "        rt::out1(rt::call_or_panic(ffi::swigrs_new_%s, vec![f], 1))\n    }\n}\n\n", class_name);
+  Printf(f_rs_classes, "            let _ = (a, &reg);\n            match m {\n%s                _ => rt::director_base(),\n            }\n        }));\n", arms.c_str());
+  Printf(f_rs_classes, "        let x: %s = rt::out1(rt::call_or_panic(ffi::swigrs_new_%s, vec![f], 1));\n", rname, class_name);
+  Printf(f_rs_classes, "        rt::DirectorSelf::set(key, &x.h);\n        x\n    }\n}\n\n");
 }
 
 /* ------------------------------------------------------------

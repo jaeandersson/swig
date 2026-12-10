@@ -37,6 +37,7 @@ pub mod rt {
     pub const FUN: i32 = 6;
     pub const BASE: i32 = 7;
     pub const ERR: i32 = 8;
+    pub const BUF: i32 = 9;
     pub const F64: i32 = 0;
     pub const I64: i32 = 1;
     pub const BOOL: i32 = 2;
@@ -389,6 +390,34 @@ pub mod rt {
             match num_scalar(v) {
                 Some((e, x, _)) if e != BOOL => Some(x),
                 _ => None,
+            }
+        }
+    }
+
+    // Buffers lent by C++ for the duration of a director call (nil: an absent one, empty);
+    // director traits take them with the lifetime of the call
+    impl<'a> FromRV for &'a [f64] {
+        fn from_rv(v: RVRef) -> Option<Self> {
+            unsafe {
+                match swig_rv_kind(v.0) {
+                    NIL => Some(&[]),
+                    BUF if !swig_rv_ptr(v.0).is_null() => Some(std::slice::from_raw_parts(swig_rv_ptr(v.0) as *const f64, swig_rv_rows(v.0) as usize)),
+                    BUF => Some(&[]),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    impl<'a> FromRV for &'a mut [f64] {
+        fn from_rv(v: RVRef) -> Option<Self> {
+            unsafe {
+                match swig_rv_kind(v.0) {
+                    NIL => Some(&mut []),
+                    BUF if !swig_rv_ptr(v.0).is_null() => Some(std::slice::from_raw_parts_mut(swig_rv_ptr(v.0) as *mut f64, swig_rv_rows(v.0) as usize)),
+                    BUF => Some(&mut []),
+                    _ => None,
+                }
             }
         }
     }
@@ -1244,6 +1273,54 @@ pub mod rt {
 
     unsafe extern "C" fn director_drop(ctx: *mut c_void) {
         drop(Box::from_raw(ctx as *mut Box<DirectorFn>));
+    }
+
+    // The C++ object (pointer, type) of each director implementation, by the implementation's address
+    static DIRECTOR_SELF: std::sync::Mutex<Option<HashMap<usize, (usize, usize)>>> = std::sync::Mutex::new(None);
+
+    /// Registration of a director implementation; dropped with it
+    pub struct DirectorSelf(usize);
+
+    impl DirectorSelf {
+        pub fn new(imp: *const c_void) -> DirectorSelf {
+            DirectorSelf(imp as usize)
+        }
+        /// Records the C++ object that owns the implementation
+        pub fn set(imp: *const c_void, h: &Handle) {
+            DIRECTOR_SELF.lock().unwrap().get_or_insert_with(HashMap::new).insert(imp as usize, (h.ptr as usize, h.ty as usize));
+        }
+    }
+
+    impl Drop for DirectorSelf {
+        fn drop(&mut self) {
+            if let Some(m) = DIRECTOR_SELF.lock().unwrap().as_mut() {
+                m.remove(&self.0);
+            }
+        }
+    }
+
+    /// A non-owning handle to the C++ object of a director implementation, for as long as it is borrowed
+    #[track_caller]
+    pub fn director_self(imp: *const c_void) -> Handle {
+        let e = DIRECTOR_SELF.lock().unwrap().as_ref().and_then(|m| m.get(&(imp as usize)).copied());
+        let (ptr, ty) = e.expect("base(): not an implementation registered through from_impl");
+        Handle { ptr: ptr as *mut c_void, ty: ty as *mut c_void, own: false, del: None }
+    }
+
+    /// A value borrowed for 'a
+    pub struct Borrowed<'a, T>(T, std::marker::PhantomData<&'a ()>);
+
+    impl<'a, T> Borrowed<'a, T> {
+        pub fn new(x: T) -> Self {
+            Borrowed(x, std::marker::PhantomData)
+        }
+    }
+
+    impl<'a, T> std::ops::Deref for Borrowed<'a, T> {
+        type Target = T;
+        fn deref(&self) -> &T {
+            &self.0
+        }
     }
 
     /// The closure a director object calls for its virtual methods
