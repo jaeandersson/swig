@@ -202,9 +202,10 @@ String *RUST::rustIdent(const_String_or_char_ptr name) {
   for (const char **k = rust_reserved; *k; ++k)
     if (Strcmp(name, *k) == 0)
       return NewStringf("%s_", name);
+  /* type_ rather than r#type: the spelling generated Rust bindings use for a keyword */
   for (const char **k = rust_keywords; *k; ++k)
     if (Strcmp(name, *k) == 0)
-      return NewStringf("r#%s", name);
+      return NewStringf("%s_", name);
   return NewString(name);
 }
 
