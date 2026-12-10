@@ -1,0 +1,1 @@
+%include <guest/exception.i>

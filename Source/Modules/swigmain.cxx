@@ -47,6 +47,7 @@ extern "C" {
   Language *swig_xml(void);
   Language *swig_embind(void);
   Language *swig_julia(void);
+  Language *swig_haskell(void);
   Language *swig_rust(void);
   Language *swig_dotnet(void);
 }
@@ -64,6 +65,7 @@ static TargetLanguageModule modules[] = {
   {"-d", swig_d, "D", Supported},
   {"-embind", swig_embind, "Emscripten Embind C++ bindings", Experimental},
   {"-julia", swig_julia, "Julia (flat C ABI + ccall module)", Experimental},
+  {"-haskell", swig_haskell, "Haskell", Experimental},
   {"-rust", swig_rust, "Rust", Experimental},
   {"-dotnet", swig_dotnet, ".NET (C# guest values)", Experimental},
   {"-go", swig_go, "Go", Supported},
