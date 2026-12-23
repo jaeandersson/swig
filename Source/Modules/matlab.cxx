@@ -1234,8 +1234,8 @@ int MATLAB::globalfunctionHandler(Node *n) {
   if (flag != SWIG_OK)
     return flag;
 
-  // Skip if inside class
-  if (class_name)
+  // Static member functions are added to the class file, friends get a file of their own
+  if (class_name && !Strstr(Getattr(n, "storage"), "friend"))
     return flag;
 
   // Name of function
@@ -1250,8 +1250,7 @@ int MATLAB::globalfunctionHandler(Node *n) {
   // Create MATLAB proxy
   String *mfile = NewString("");
   Printf(mfile, "%s/%s.m", pkg_name_fullpath, symname);
-  if (f_wrap_m)
-    Exit(EXIT_FAILURE);
+  File *class_file = f_wrap_m;
   f_wrap_m = NewFile(mfile, "w", SWIG_output_files());
   if (!f_wrap_m) {
     FileErrorDisplay(mfile);
@@ -1289,7 +1288,7 @@ int MATLAB::globalfunctionHandler(Node *n) {
   Delete(wname);
   Delete(mfile);
   Delete(f_wrap_m);
-  f_wrap_m = 0;
+  f_wrap_m = class_file;
   return flag;
 }
 

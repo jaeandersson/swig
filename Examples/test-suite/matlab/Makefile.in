@@ -21,7 +21,8 @@ CPP_TEST_CASES += \
 	matlab_director_identity \
 	matlab_director_noexcept \
 	matlab_director_output \
-	matlab_disown
+	matlab_disown \
+	matlab_friend
 
 include $(srcdir)/../common.mk
 
