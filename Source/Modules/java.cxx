@@ -1017,15 +1017,14 @@ public:
    * classes, classes in another package (nspace), non-public constructors or %feature("java:nofactory") classes.
    * ---------------------------------------------------------------------- */
 
-  void addFactory(Node *n, const String *cls, const String *tparams, const String *params, const String *args) {
+  void addFactory(Node *n, const String *cls, const String *tparams, const String *params, const String *throws, const String *args) {
     Node *c = parentNode(n);
     const String *methodmods = Getattr(n, "feature:java:methodmodifiers");
     if (!is_public(n) || (methodmods && !Equal(methodmods, public_string)) || Swig_directorclass(n) || !c
 	|| Getattr(c, "nested:outer") || Getattr(c, "sym:nspace") || GetFlag(c, "feature:java:nofactory"))
       return;
     Printf(module_factories, "  /** A new %s, as new %s(...) */\n", cls, cls);
-    Printf(module_factories, "  public static %s%s %s(%s)", tparams, cls, cls, params);
-    generateThrowsClause(n, module_factories);
+    Printf(module_factories, "  public static %s%s %s(%s%s", tparams, cls, cls, params, throws);
     Printf(module_factories, " {\n    return new %s(%s);\n  }\n\n", cls, args);
   }
 
@@ -1047,7 +1046,11 @@ public:
       Printf(args, "%s%s", i ? ", " : "", Getattr(p.item, "name"));
     }
     String *tp = NewString(tparams.c_str());
-    addFactory(Getattr(e, "node"), name, tp, params, args);
+    String *throws = Getattr(e, "throws") ? Copy(Getattr(e, "throws")) : NewString(")");
+    if (!Getattr(e, "throws"))
+      generateThrowsClause(Getattr(e, "node"), throws);
+    addFactory(Getattr(e, "node"), name, tp, params, throws, args);
+    Delete(throws);
     Delete(tp);
     Delete(args);
     Delete(params);
@@ -1177,13 +1180,34 @@ public:
     return guestPrecVec(a) < guestPrecVec(b);
   }
 
-  // Signature string with the function name replaced by @, to compare members
+  // Signature string up to the throws clause with the function name replaced by @, to compare members
   static std::string guestAnonymous(const String *code, const String *name) {
     String *c = Copy(code);
     Replace(c, name, "@", DOH_REPLACE_ID | DOH_REPLACE_FIRST);
     std::string r = Char(c);
     Delete(c);
-    return r;
+    return r.substr(0, r.find(')'));
+  }
+
+  // Throws clauses, after the closing parenthesis, of the first member and of the merged method (the exceptions of all members)
+  void guestThrowsClauses(const std::vector<Hash *> &group, String *first, String *merged) {
+    generateThrowsClause(Getattr(group[0], "node"), first);
+    List *all = NewList();
+    for (size_t i = 0; i < group.size(); ++i) {
+      for (Iterator t = First(Getattr(Getattr(group[i], "node"), "java:throwslist")); t.item; t = Next(t)) {
+	bool found = false;
+	for (Iterator a = First(all); a.item; a = Next(a))
+	  found = found || Equal(a.item, t.item);
+	if (!found)
+	  Append(all, t.item);
+      }
+    }
+    Hash *h = NewHash();
+    if (Len(all) > 0)
+      Setattr(h, "java:throwslist", all);
+    generateThrowsClause(h, merged);
+    Delete(h);
+    Delete(all);
   }
 
   Hash *guestMergeGroup(std::vector<Hash *> group) {
@@ -1343,8 +1367,12 @@ public:
     DelWrapper(w);
 
     // Intermediary class declaration of the dispatcher
+    String *throws0 = NewString(")");
+    String *throws = NewString(")");
+    guestThrowsClauses(group, throws0, throws);
     String *imdecl = Copy(Getattr(n0, "java:guest:imdecl"));
     Replace(imdecl, imname0, disp, DOH_REPLACE_ID | DOH_REPLACE_FIRST);
+    Replace(imdecl, throws0, throws, DOH_REPLACE_FIRST);
     Append(imclass_class_code, imdecl);
 
     // Java method calling the dispatcher
@@ -1375,19 +1403,20 @@ public:
     const String *methodmods = Getattr(n0, "feature:java:methodmodifiers");
     methodmods = methodmods ? methodmods : (is_public(n0) ? public_string : protected_string);
     String *pre = NewString("");
-    String *post = 0;
+    String *post = Copy(Getattr(e0, "post"));
+    Replace(post, throws0, throws, DOH_REPLACE_FIRST);
     if (is_ctor) {
       Printf(pre, "  %s %s%s(", methodmods, tparams, Getattr(e0, "name"));
-      post = Copy(Getattr(e0, "post"));
       Replace(post, Getattr(e0, "imcall"), imcall, DOH_REPLACE_FIRST);
     } else {
       if (changed_ret)
 	Printf(pre, "  @SuppressWarnings(\"unchecked\")\n");
       Printf(pre, "  %s %s%s%s %s(", methodmods, GetFlag(e0, "static") ? "static " : "", tparams, mtypes[np].c_str(), Getattr(e0, "name"));
       if (changed_ret) {
-	post = NewStringf(") {\n    return (%s)%s;\n  }\n\n", mtypes[np].c_str(), imcall);
+	Delete(post);
+	post = Copy(throws);
+	Printf(post, " {\n    return (%s)%s;\n  }\n\n", mtypes[np].c_str(), imcall);
       } else {
-	post = Copy(Getattr(e0, "post"));
 	Replace(post, Getattr(e0, "imcall"), imcall, DOH_REPLACE_FIRST);
       }
       Setattr(m, "ret", NewString(mtypes[np].c_str()));
@@ -1395,7 +1424,10 @@ public:
     Setattr(m, "pre", pre);
     Setattr(m, "post", post);
     Setattr(m, "imcall", imcall);
+    Setattr(m, "throws", throws);
     SetFlag(m, "merged");
+    Delete(throws0);
+    Delete(throws);
     Delete(pre);
     Delete(post);
     Delete(tparams);
