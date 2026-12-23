@@ -233,6 +233,9 @@ namespace Swig {
     /* flag indicating whether the object is owned by matlab or c++ */
     mutable bool swig_disown_flag;
 
+    /* class of the wrapped object */
+    std::string swig_class_name;
+
     /* Name of field in MATLAB */
     std::string fieldname() const {
       std::stringstream ss;
@@ -263,7 +266,7 @@ namespace Swig {
 
   public:
     /* Constructor */
-    Director(mxArray *self) : swig_refcount(0), swig_disown_flag(false) {
+    Director(mxArray *self) : swig_refcount(0), swig_disown_flag(false), swig_class_name(mxGetClassName(self)) {
       // Save MATLAB in SwigStorage
       std::string fname = fieldname();
       mxArray* field = mxCreateString(fname.c_str());
@@ -293,6 +296,11 @@ namespace Swig {
         SWIG_Matlab_ErrorId("SWIG:Director:Director", "Cannot call SwigStorage");
       }
       return swig_self;
+    }
+
+    /* a proxy of the C++ class that refers to the same object has another class */
+    bool swig_is_self(const mxArray *obj) const {
+      return swig_class_name == mxGetClassName(obj);
     }
 
     /* acquire ownership of the wrapped object */

@@ -1086,8 +1086,7 @@ int MATLAB::functionWrapper(Node *n) {
     Wrapper_add_local(f, "director", "Swig::Director *director = 0");
     Append(f->code, "director = SWIG_DIRECTOR_CAST(arg1);\n");
     Wrapper_add_local(f, "upcall", "bool upcall = false");
-    const char *self_parm = "argv[0]";
-    Printf(f->code, "upcall = director;\n", self_parm);
+    Append(f->code, "upcall = director && director->swig_is_self(argv[0]);\n");
   }
 
   /* Emit the function call */
@@ -1137,7 +1136,13 @@ int MATLAB::functionWrapper(Node *n) {
     else
       Replaceall(tm, "$owner", "0");
 
-    Printf(f->code, "%s\n", tm);
+    if (!constructor && Swig_director_can_unwrap(n)) {
+      Wrapper_add_local(f, "director", "Swig::Director *director = 0");
+      Printf(f->code, "director = SWIG_DIRECTOR_CAST(%s);\n", Swig_cresult_name());
+      Printf(f->code, "if (director) {\n_out = director->swig_get_self();\n} else {\n%s\n}\n", tm);
+    } else {
+      Printf(f->code, "%s\n", tm);
+    }
 
     if (constructor && Swig_directorclass(n)) {
       Printf(f->code, "if (!mxIsNumeric(arg1)) {\n");
