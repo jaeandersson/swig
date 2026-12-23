@@ -95,7 +95,7 @@ protected:
   // Whether the class currently being processed is abstract in the MATLAB
   // sense (no swigPtr of its own; acts as a methods-only mixin). Abstract
   // classes inherit from handle, not SwigRef, and emit no delete/swig_this.
-  // Driven by %feature("abstract") or a true `abstracts` attribute.
+  // Driven by %feature("abstract").
   bool is_abstract_class;
   //String *constructor_name;
   int num_gateway;
@@ -984,7 +984,7 @@ int MATLAB::functionWrapper(Node *n) {
       Replaceall(tm, "$target", Getattr(p, "lname"));
 
       if (Getattr(p, "wrap:disown") || (Getattr(p, "tmap:in:disown"))) {
-	Replaceall(tm, "$disown", "SWIG_POINTER_DISOWN");
+	Replaceall(tm, "$disown", destructor ? "SWIG_MATLAB_POINTER_FREE" : "SWIG_POINTER_DISOWN");
       } else {
 	Replaceall(tm, "$disown", "0");
       }
@@ -1086,8 +1086,7 @@ int MATLAB::functionWrapper(Node *n) {
     Wrapper_add_local(f, "director", "Swig::Director *director = 0");
     Append(f->code, "director = SWIG_DIRECTOR_CAST(arg1);\n");
     Wrapper_add_local(f, "upcall", "bool upcall = false");
-    const char *self_parm = "argv[0]";
-    Printf(f->code, "upcall = director;\n", self_parm);
+    Append(f->code, "upcall = director && director->swig_is_self(argv[0]);\n");
   }
 
   /* Emit the function call */
@@ -1137,7 +1136,13 @@ int MATLAB::functionWrapper(Node *n) {
     else
       Replaceall(tm, "$owner", "0");
 
-    Printf(f->code, "%s\n", tm);
+    if (!constructor && Swig_director_can_unwrap(n)) {
+      Wrapper_add_local(f, "director", "Swig::Director *director = 0");
+      Printf(f->code, "director = SWIG_DIRECTOR_CAST(%s);\n", Swig_cresult_name());
+      Printf(f->code, "if (director) {\n_out = director->swig_get_self();\n} else {\n%s\n}\n", tm);
+    } else {
+      Printf(f->code, "%s\n", tm);
+    }
 
     if (constructor && Swig_directorclass(n)) {
       Printf(f->code, "if (!mxIsNumeric(arg1)) {\n");
@@ -1229,8 +1234,8 @@ int MATLAB::globalfunctionHandler(Node *n) {
   if (flag != SWIG_OK)
     return flag;
 
-  // Skip if inside class
-  if (class_name)
+  // Static member functions are added to the class file, friends get a file of their own
+  if (class_name && !Strstr(Getattr(n, "storage"), "friend"))
     return flag;
 
   // Name of function
@@ -1245,8 +1250,7 @@ int MATLAB::globalfunctionHandler(Node *n) {
   // Create MATLAB proxy
   String *mfile = NewString("");
   Printf(mfile, "%s/%s.m", pkg_name_fullpath, symname);
-  if (f_wrap_m)
-    Exit(EXIT_FAILURE);
+  File *class_file = f_wrap_m;
   f_wrap_m = NewFile(mfile, "w", SWIG_output_files());
   if (!f_wrap_m) {
     FileErrorDisplay(mfile);
@@ -1284,7 +1288,7 @@ int MATLAB::globalfunctionHandler(Node *n) {
   Delete(wname);
   Delete(mfile);
   Delete(f_wrap_m);
-  f_wrap_m = 0;
+  f_wrap_m = class_file;
   return flag;
 }
 
@@ -1666,6 +1670,11 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
   Printf(declaration, "    virtual %s", target);
   Delete(target);
 
+  if (Getattr(n, "noexcept")) {
+    Append(w->def, " noexcept");
+    Append(declaration, " noexcept");
+  }
+
   // Get any exception classes in the throws typemap
   ParmList *throw_parm_list = 0;
 
@@ -1745,6 +1754,9 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
     p = l;
     int use_parse = 0;
     while (p) {
+      if (Getattr(p, "tmap:directorargout") != 0)
+	outputs++;
+
       if (checkAttribute(p, "tmap:in:numinputs", "0")) {
 	p = Getattr(p, "tmap:in:next");
 	continue;
@@ -1757,9 +1769,6 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
          p = Getattr(p, "tmap:ignore:next");
          }
        */
-
-      if (Getattr(p, "tmap:directorargout") != 0)
-	outputs++;
 
       String *pname = Getattr(p, "name");
       String *ptype = Getattr(p, "type");
@@ -1930,9 +1939,7 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
     Delete(tm);
 
     /*
-     * MATLAB method may return a simple object, or a tuple.
-     * for in/out aruments, we have to extract the appropriate PyObjects from the tuple,
-     * then marshal everything back to C/C++ (return value and output arguments).
+     * The outputs of the MATLAB method are the return value, if any, and the output arguments.
      *
      */
 
@@ -1943,9 +1950,6 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
 
     if (outputs > 1) {
       Wrapper_add_local(w, "output", "mxArray *output");
-      Printf(w->code, "if (!PyTuple_Check(%s)) {\n", Swig_cresult_name());
-      Printf(w->code, "  Swig::DirectorTypeMismatchException::raise(\"MATLAB method %s.%sfailed to return a tuple.\");\n", classname, symname);
-      Append(w->code, "}\n");
     }
 
     idx = 0;
@@ -1955,7 +1959,7 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
       tm = Swig_typemap_lookup("directorout", n, Swig_cresult_name(), w);
       if (tm != 0) {
 	if (outputs > 1) {
-	  Printf(w->code, "output = PyTuple_GetItem(%s, %d);\n", Swig_cresult_name(), idx++);
+	  Printf(w->code, "output = dispatch_out[%d];\n", idx++);
 	  Replaceall(tm, "$input", "output");
 	} else {
 	  Replaceall(tm, "$input", Swig_cresult_name());
@@ -1988,7 +1992,7 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
     for (p = l; p;) {
       if ((tm = Getattr(p, "tmap:directorargout")) != 0) {
 	if (outputs > 1) {
-	  Printf(w->code, "output = PyTuple_GetItem(%s, %d);\n", Swig_cresult_name(), idx++);
+	  Printf(w->code, "output = dispatch_out[%d];\n", idx++);
 	  Replaceall(tm, "$result", "output");
 	} else {
 	  Replaceall(tm, "$result", Swig_cresult_name());
@@ -2113,18 +2117,12 @@ int MATLAB::classHandler(Node *n) {
   have_constructor = false;
   have_destructor = false;
 
-  // Is this class "abstract" in the MATLAB sense? Two signals, either is
-  // sufficient:
-  //   - Getattr(n, "abstracts"): set by SWIG core when the C++ class has
-  //     unimplemented pure virtuals.
-  //   - %feature("abstract"): user-facing opt-in, for methods-only mixins
-  //     that are structurally empty in C++ (so SWIG sees no pure virtuals
-  //     but they still should not own a swigPtr).
-  // Keep effect local to this generator: do not promote feature:abstract
-  // into Getattr(n, "abstracts"), as that flips SWIG's protected-constructor
+  // Only a mixin marked with %feature("abstract") has no swigPtr: C++ can
+  // return a pointer to any other abstract class. Keep the effect local to
+  // this generator: do not promote feature:abstract into
+  // Getattr(n, "abstracts"), as that flips SWIG's protected-constructor
   // guard and changes behavior beyond the scope of this fix.
-  is_abstract_class = (Getattr(n, "abstracts") != 0)
-                      || GetFlag(n, "feature:abstract");
+  is_abstract_class = GetFlag(n, "feature:abstract") != 0;
 
   // Name of wrapper .m file
   String *mfile = NewString("");
@@ -2178,9 +2176,7 @@ int MATLAB::classHandler(Node *n) {
 	continue;
       base_count++;
 
-      bool base_is_abstract = (Getattr(b.item, "abstracts") != 0)
-                              || GetFlag(b.item, "feature:abstract");
-      if (!base_is_abstract)
+      if (!GetFlag(b.item, "feature:abstract"))
 	all_bases_abstract = false;
 
       // Separate multiple base classes with &
@@ -2560,7 +2556,7 @@ void MATLAB::wrapConstructorDirector(int gw_ind, String *symname, String *fullna
     // Printf(f_wrap_m,"        self.swigPtr = %s(%d, varargin{:});\n", mex_name, gw_ind);
     if (have_matlabprepend(n))
       Printf(f_wrap_m, "%s\n", matlabprepend(n));
-    Printf(f_wrap_m, "        if strcmp(class(self),'director_basic.%s')\n", symname);
+    Printf(f_wrap_m, "        if strcmp(class(self),'%s.%s')\n", pkg_name, symname);
     Printf(f_wrap_m, "          tmp = %s(%d, 0, varargin{:});\n", mex_name, gw_ind);
     Printf(f_wrap_m, "        else\n");
     Printf(f_wrap_m, "          tmp = %s(%d, self, varargin{:});\n", mex_name, gw_ind);
@@ -2575,7 +2571,10 @@ void MATLAB::wrapConstructorDirector(int gw_ind, String *symname, String *fullna
 }
 
 int MATLAB::constructorHandler(Node *n) {
-  have_constructor = true;
+  // A renamed constructor becomes a static method
+  bool renamed = !Equal(Getattr(n, "sym:name"), class_name);
+  if (!renamed)
+    have_constructor = true;
   bool overloaded = !!Getattr(n, "sym:overloaded");
   bool last_overload = overloaded && !Getattr(n, "sym:nextSibling");
   int use_director = Swig_directorclass(n);
@@ -2591,7 +2590,16 @@ int MATLAB::constructorHandler(Node *n) {
 
     // Add to .m file
     checkValidSymName(n);
-    if (use_director) {
+    if (renamed) {
+      Printf(static_methods, "    function self = %s(varargin)\n", symname);
+      autodoc_to_m(static_methods, n);
+      if (have_matlabprepend(n))
+	Printf(static_methods, "%s\n", matlabprepend(n));
+      Printf(static_methods, "      self = %s(%d, %svarargin{:});\n", mex_name, gw_ind, use_director ? "0, " : "");
+      if (have_matlabappend(n))
+	Printf(static_methods, "%s\n", matlabappend(n));
+      Printf(static_methods, "    end\n");
+    } else if (use_director) {
       wrapConstructorDirector(gw_ind, symname, fullname, n);
     } else {
       wrapConstructor(gw_ind, symname, fullname, n);

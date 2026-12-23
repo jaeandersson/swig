@@ -209,13 +209,19 @@ SWIG_AsCharPtrAndSize(mxArray* pm, char** cptr, size_t* psize, int *alloc)
   if (!cptr && !psize) return SWIG_OK;
   /* mxGetString into a buffer large enough for UTF-8: mxArrayToString needs mxFree */
   len = 4 * mxGetNumberOfElements(pm) + 1;
-  str = (char*)malloc(len);
+  str = (char*)calloc(len, 1);
   if (!str) return SWIG_MemoryError;
   if (mxGetString(pm, str, len)) {
     free(str);
     return SWIG_TypeError;
   }
   len = strlen(str);
+  {
+    /* The text can hold null characters */
+    const mxChar *data = (const mxChar *)mxGetData(pm);
+    size_t i, n = mxGetNumberOfElements(pm);
+    for (i = 0; i < n; ++i) if (!data[i]) len += 1 + strlen(str + len + 1);
+  }
   if (alloc) {
     if (cptr) *cptr = %new_copy_array(str, len + 1, char);
     *alloc = SWIG_NEWOBJ;

@@ -75,6 +75,9 @@ SWIGRUNTIME int SWIG_check_num_args(const char *func_name, int num_args, int max
 #define SWIG_NewPointerObj(ptr, type, flags)            SWIG_Matlab_NewPointerObj(ptr, type, flags)
 #define swig_owntype                                    int
 
+/* Conversion flag of the delete wrappers: also free the SwigPtr */
+#define SWIG_MATLAB_POINTER_FREE                        (0x100 | SWIG_POINTER_DISOWN)
+
 #define SWIG_ConvertPacked(obj, ptr, sz, ty)            SWIG_Matlab_ConvertPacked(obj, ptr, sz, ty)
 #define SWIG_NewPackedObj(ptr, sz, type)                SWIG_Matlab_NewPackedObj(ptr, sz, type)
 
@@ -212,11 +215,28 @@ SWIG_Matlab_CallInterpEx(int nlhs, mxArray *plhs[], int nrhs,
 #endif
 }
 
-/* Convert a packed value value */
+/* Report a C++ exception, obj is the converted exception or 0 */
+SWIGRUNTIME void
+SWIG_Matlab_Raise(mxArray *obj, const char *type) {
+  char *str = obj && mxIsChar(obj) ? mxArrayToString(obj) : 0;
+  if (str) {
+    SWIG_Error_Format(SWIG_RuntimeError, "C++ side threw an exception of type %s: %s", type, str);
+    mxFree(str);
+  } else {
+    SWIG_Error_Format(SWIG_RuntimeError, "C++ side threw an exception of type %s", type);
+  }
+}
+
+/* Convert a packed value: a char array such as _a8b3..._p_type */
 SWIGRUNTIME int
-SWIG_Matlab_ConvertPacked(mxArray* SWIGUNUSEDPARM(pm), void* SWIGUNUSEDPARM(ptr), size_t SWIGUNUSEDPARM(sz), swig_type_info* SWIGUNUSEDPARM(ty)) {
-  SWIG_Matlab_ErrorId("SWIG:ConvertPacked","Not implemented");
-  return SWIG_ERROR;
+SWIG_Matlab_ConvertPacked(mxArray* pm, void* ptr, size_t sz, swig_type_info* ty) {
+  char *str;
+  const char *c;
+  int res = SWIG_TypeError;
+  if (!pm || !mxIsChar(pm) || !(str = mxArrayToString(pm))) return SWIG_TypeError;
+  if (*str == '_' && strlen(str) > 2 * sz && (c = SWIG_UnpackData(str + 1, ptr, sz)) != 0 && (!ty || SWIG_TypeCheck(c, ty))) res = SWIG_OK;
+  mxFree(str);
+  return res;
 }
 
 /* Runtime API implementation */
@@ -268,9 +288,9 @@ SWIGRUNTIME mxArray* SWIG_Matlab_NewPointerObj(void *ptr, swig_type_info *type, 
 /* Create a new packed object */
 
 SWIGRUNTIMEINLINE mxArray*
-SWIG_Matlab_NewPackedObj(void* SWIGUNUSEDPARM(ptr), size_t SWIGUNUSEDPARM(sz), swig_type_info* SWIGUNUSEDPARM(type)) {
-  SWIG_Matlab_ErrorId("SWIG:NewPackedOb","Not implemented");
-  return 0;
+SWIG_Matlab_NewPackedObj(void* ptr, size_t sz, swig_type_info* type) {
+  char result[1024];
+  return mxCreateString(SWIG_PackDataName(result, ptr, sz, type->name, sizeof(result)) ? result : "");
 }
 
 SWIGRUNTIME int SWIG_Matlab_isOwned(mxArray* pm) {
@@ -368,10 +388,9 @@ SWIGRUNTIME int SWIG_Matlab_ConvertPtrAndOwn(mxArray* pm, void **ptr, swig_type_
   if (ptr) *ptr = p->ptr;
   if (own) *own = p->own;
 
-  /* Set ownership marker to false? */
-  if(flags & SWIG_POINTER_DISOWN){
-    SWIG_Matlab_DeletePointer(swig_ptr);
-  }
+  /* Give up the ownership, the object or the SwigPtr itself */
+  if (flags & SWIG_POINTER_DISOWN) p->own = 0;
+  if ((flags & SWIG_MATLAB_POINTER_FREE) == SWIG_MATLAB_POINTER_FREE) SWIG_Matlab_DeletePointer(swig_ptr);
 
   /* No type cast needed */
   if (same_type || !ptr) {
