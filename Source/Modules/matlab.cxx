@@ -1671,6 +1671,11 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
   Printf(declaration, "    virtual %s", target);
   Delete(target);
 
+  if (Getattr(n, "noexcept")) {
+    Append(w->def, " noexcept");
+    Append(declaration, " noexcept");
+  }
+
   // Get any exception classes in the throws typemap
   ParmList *throw_parm_list = 0;
 
