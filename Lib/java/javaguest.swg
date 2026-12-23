@@ -655,7 +655,7 @@ SWIGRUNTIME std::string SWIG_JavaGuestDescribe(jobject obj, bool elements = true
 %}
 
 /* Primitive SWIG_AsVal / SWIG_From on boxed values: only Boolean is a bool,
-   integral targets take integral boxes only, floating targets any Number */
+   integral targets take integral boxes in range, floating targets any Number */
 %fragment("SWIG_JavaGuestNumber", "header") {
 SWIGINTERN int SWIG_JavaGuestAsLong(jobject obj, long long *v) {
   JNIEnv *jenv = SWIG_JavaGuestEnvChecked();
@@ -693,6 +693,7 @@ SWIGINTERN int SWIG_AsVal_dec(T)(jobject obj, T *val) {
   long long v;
   int res = SWIG_JavaGuestAsLong(obj, &v);
   if (!SWIG_IsOK(res)) return res;
+  if (static_cast<long long>(static_cast< T >(v)) != v) return SWIG_OverflowError;
   if (val) *val = static_cast< T >(v);
   return SWIG_OK;
 }
