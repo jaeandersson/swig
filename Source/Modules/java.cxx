@@ -1193,11 +1193,13 @@ public:
     const char *kind = Char(Getattr(e0, "kind"));
     bool is_ctor = strcmp(kind, "c") == 0;
 
-    // Mergeable: same C and intermediary signatures, no Java pre/post code
+    // Mergeable: same C and intermediary signatures, different return types only as objects, no Java pre/post code
     bool ok = true;
     for (size_t i = 0; i < group.size() && ok; ++i) {
       Node *ni = Getattr(group[i], "node");
       if (!Getattr(ni, "java:guest:cdef") || GetFlag(ni, "java:guest:nomerge"))
+	ok = false;
+      else if (i > 0 && !is_ctor && Cmp(Getattr(group[i], "ret"), Getattr(e0, "ret")) != 0 && !guestReturnsObject(ni))
 	ok = false;
       else if (i > 0)
 	ok = guestAnonymous(Getattr(ni, "java:guest:cdef"), Getattr(ni, "wrap:name")) == guestAnonymous(Getattr(n0, "java:guest:cdef"), Getattr(n0, "wrap:name"))
@@ -3551,6 +3553,10 @@ public:
     if (!Getattr(n, "java:guest:outtype"))
       return 0;
     return NewString("{\n    return $imclassname.swigCast($jnicall);\n  }");
+  }
+
+  bool guestReturnsObject(Node *n) {
+    return Getattr(n, "java:guest:outtype") || guestObjectJtype(Swig_typemap_lookup("jtype", n, "", 0));
   }
 
   // Guest mode: a guest value crosses the intermediary class as Object

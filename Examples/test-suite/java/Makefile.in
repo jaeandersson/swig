@@ -59,6 +59,7 @@ CPP11_TEST_CASES = \
 	java_guest_argout \
 	java_guest_cancel \
 	java_guest_int_range \
+	java_guest_merge_return \
 	java_guest_nspace \
 	java_guest_object \
 	java_guest_small_int \
