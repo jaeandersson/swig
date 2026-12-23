@@ -1617,7 +1617,8 @@ public:
       Swig_typemap_attach_parms("argout", l, 0);
       List *outtypes = NewList();
       for (p = l; p; p = nextSibling(p)) {
-	if (Getattr(p, "tmap:argout")) {
+	String *argout = Getattr(p, "tmap:argout");
+	if (argout && Strstr(argout, "$result")) {
 	  String *jt = Getattr(p, "tmap:jstype") ? Copy(Getattr(p, "tmap:jstype")) : NewString("Object");
 	  substituteClassname(Getattr(p, "type"), jt);
 	  Append(outtypes, jt);
