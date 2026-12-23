@@ -215,11 +215,16 @@ SWIG_Matlab_CallInterpEx(int nlhs, mxArray *plhs[], int nrhs,
 #endif
 }
 
-/* Convert a packed value value */
+/* Convert a packed value: a char array such as _a8b3..._p_type */
 SWIGRUNTIME int
-SWIG_Matlab_ConvertPacked(mxArray* SWIGUNUSEDPARM(pm), void* SWIGUNUSEDPARM(ptr), size_t SWIGUNUSEDPARM(sz), swig_type_info* SWIGUNUSEDPARM(ty)) {
-  SWIG_Matlab_ErrorId("SWIG:ConvertPacked","Not implemented");
-  return SWIG_ERROR;
+SWIG_Matlab_ConvertPacked(mxArray* pm, void* ptr, size_t sz, swig_type_info* ty) {
+  char *str;
+  const char *c;
+  int res = SWIG_TypeError;
+  if (!pm || !mxIsChar(pm) || !(str = mxArrayToString(pm))) return SWIG_TypeError;
+  if (*str == '_' && strlen(str) > 2 * sz && (c = SWIG_UnpackData(str + 1, ptr, sz)) != 0 && (!ty || SWIG_TypeCheck(c, ty))) res = SWIG_OK;
+  mxFree(str);
+  return res;
 }
 
 /* Runtime API implementation */
@@ -271,9 +276,9 @@ SWIGRUNTIME mxArray* SWIG_Matlab_NewPointerObj(void *ptr, swig_type_info *type, 
 /* Create a new packed object */
 
 SWIGRUNTIMEINLINE mxArray*
-SWIG_Matlab_NewPackedObj(void* SWIGUNUSEDPARM(ptr), size_t SWIGUNUSEDPARM(sz), swig_type_info* SWIGUNUSEDPARM(type)) {
-  SWIG_Matlab_ErrorId("SWIG:NewPackedOb","Not implemented");
-  return 0;
+SWIG_Matlab_NewPackedObj(void* ptr, size_t sz, swig_type_info* type) {
+  char result[1024];
+  return mxCreateString(SWIG_PackDataName(result, ptr, sz, type->name, sizeof(result)) ? result : "");
 }
 
 SWIGRUNTIME int SWIG_Matlab_isOwned(mxArray* pm) {
