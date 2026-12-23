@@ -16,6 +16,7 @@ CPP_TEST_BROKEN += \
 	arrays_global
 
 CPP_TEST_CASES += \
+	matlab_abstract \
 	matlab_disown
 
 include $(srcdir)/../common.mk

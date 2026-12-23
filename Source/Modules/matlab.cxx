@@ -95,7 +95,7 @@ protected:
   // Whether the class currently being processed is abstract in the MATLAB
   // sense (no swigPtr of its own; acts as a methods-only mixin). Abstract
   // classes inherit from handle, not SwigRef, and emit no delete/swig_this.
-  // Driven by %feature("abstract") or a true `abstracts` attribute.
+  // Driven by %feature("abstract").
   bool is_abstract_class;
   //String *constructor_name;
   int num_gateway;
@@ -2113,18 +2113,12 @@ int MATLAB::classHandler(Node *n) {
   have_constructor = false;
   have_destructor = false;
 
-  // Is this class "abstract" in the MATLAB sense? Two signals, either is
-  // sufficient:
-  //   - Getattr(n, "abstracts"): set by SWIG core when the C++ class has
-  //     unimplemented pure virtuals.
-  //   - %feature("abstract"): user-facing opt-in, for methods-only mixins
-  //     that are structurally empty in C++ (so SWIG sees no pure virtuals
-  //     but they still should not own a swigPtr).
-  // Keep effect local to this generator: do not promote feature:abstract
-  // into Getattr(n, "abstracts"), as that flips SWIG's protected-constructor
+  // Only a mixin marked with %feature("abstract") has no swigPtr: C++ can
+  // return a pointer to any other abstract class. Keep the effect local to
+  // this generator: do not promote feature:abstract into
+  // Getattr(n, "abstracts"), as that flips SWIG's protected-constructor
   // guard and changes behavior beyond the scope of this fix.
-  is_abstract_class = (Getattr(n, "abstracts") != 0)
-                      || GetFlag(n, "feature:abstract");
+  is_abstract_class = GetFlag(n, "feature:abstract") != 0;
 
   // Name of wrapper .m file
   String *mfile = NewString("");
@@ -2178,9 +2172,7 @@ int MATLAB::classHandler(Node *n) {
 	continue;
       base_count++;
 
-      bool base_is_abstract = (Getattr(b.item, "abstracts") != 0)
-                              || GetFlag(b.item, "feature:abstract");
-      if (!base_is_abstract)
+      if (!GetFlag(b.item, "feature:abstract"))
 	all_bases_abstract = false;
 
       // Separate multiple base classes with &
