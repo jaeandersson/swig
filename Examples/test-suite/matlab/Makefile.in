@@ -23,7 +23,8 @@ CPP_TEST_CASES += \
 	matlab_director_output \
 	matlab_disown \
 	matlab_friend \
-	matlab_member_pointer
+	matlab_member_pointer \
+	matlab_underscore
 
 include $(srcdir)/../common.mk
 
