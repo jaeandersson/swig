@@ -56,6 +56,7 @@ CPP_TEST_CASES = \
 
 CPP11_TEST_CASES = \
 	java_guest_argout \
+	java_guest_cancel \
 	java_guest_object \
 	cpp11_shared_ptr_const \
 	cpp11_shared_ptr_crtp_upcast \

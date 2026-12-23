@@ -166,6 +166,7 @@ SWIGRUNTIME std::string SWIG_JavaGuestDirectorError(JNIEnv *jenv, jthrowable thr
 /* A cancellation: java.util.concurrent.CancellationException or InterruptedException */
 SWIGRUNTIME bool SWIG_JavaGuestIsCancellation(JNIEnv *jenv, jthrowable throwable) {
   const char *names[] = {"java/util/concurrent/CancellationException", "java/lang/InterruptedException"};
+  jenv->ExceptionClear();
   for (int i = 0; i < 2; ++i) {
     jclass c = jenv->FindClass(names[i]);
     if (!c) {
@@ -176,6 +177,7 @@ SWIGRUNTIME bool SWIG_JavaGuestIsCancellation(JNIEnv *jenv, jthrowable throwable
     jenv->DeleteLocalRef(c);
     if (r) return true;
   }
+  jenv->Throw(throwable);
   return false;
 }
 
