@@ -166,6 +166,7 @@ SWIGRUNTIME std::string SWIG_JavaGuestDirectorError(JNIEnv *jenv, jthrowable thr
 /* A cancellation: java.util.concurrent.CancellationException or InterruptedException */
 SWIGRUNTIME bool SWIG_JavaGuestIsCancellation(JNIEnv *jenv, jthrowable throwable) {
   const char *names[] = {"java/util/concurrent/CancellationException", "java/lang/InterruptedException"};
+  jenv->ExceptionClear();
   for (int i = 0; i < 2; ++i) {
     jclass c = jenv->FindClass(names[i]);
     if (!c) {
@@ -176,6 +177,7 @@ SWIGRUNTIME bool SWIG_JavaGuestIsCancellation(JNIEnv *jenv, jthrowable throwable
     jenv->DeleteLocalRef(c);
     if (r) return true;
   }
+  jenv->Throw(throwable);
   return false;
 }
 
@@ -653,7 +655,7 @@ SWIGRUNTIME std::string SWIG_JavaGuestDescribe(jobject obj, bool elements = true
 %}
 
 /* Primitive SWIG_AsVal / SWIG_From on boxed values: only Boolean is a bool,
-   integral targets take integral boxes only, floating targets any Number */
+   integral targets take integral boxes in range, floating targets any Number */
 %fragment("SWIG_JavaGuestNumber", "header") {
 SWIGINTERN int SWIG_JavaGuestAsLong(jobject obj, long long *v) {
   JNIEnv *jenv = SWIG_JavaGuestEnvChecked();
@@ -691,6 +693,7 @@ SWIGINTERN int SWIG_AsVal_dec(T)(jobject obj, T *val) {
   long long v;
   int res = SWIG_JavaGuestAsLong(obj, &v);
   if (!SWIG_IsOK(res)) return res;
+  if (static_cast<long long>(static_cast< T >(v)) != v) return SWIG_OverflowError;
   if (val) *val = static_cast< T >(v);
   return SWIG_OK;
 }
@@ -721,6 +724,10 @@ SWIGINTERNINLINE jobject SWIG_From_dec(T)(T value) {
 }
 %enddef
 
+%java_guest_asval_integral(signed char)
+%java_guest_asval_integral(unsigned char)
+%java_guest_asval_integral(short)
+%java_guest_asval_integral(unsigned short)
 %java_guest_asval_integral(int)
 %java_guest_asval_integral(long)
 %java_guest_asval_integral(long long)
@@ -731,6 +738,10 @@ SWIGINTERNINLINE jobject SWIG_From_dec(T)(T value) {
 %java_guest_asval_floating(float)
 
 %java_guest_from(bool, jenv->CallStaticObjectMethod(j.Boolean, j.Boolean_valueOf, (jboolean)value))
+%java_guest_from(signed char, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
+%java_guest_from(unsigned char, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
+%java_guest_from(short, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
+%java_guest_from(unsigned short, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
 %java_guest_from(int, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
 %java_guest_from(long, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
 %java_guest_from(long long, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))

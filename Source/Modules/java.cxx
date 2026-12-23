@@ -1014,18 +1014,17 @@ public:
    *
    * A static method of the module class named like the class: $module.Foo(...) is new Foo(...), as
    * Python's and JavaScript's constructors. Not for director classes, which are subclassed, nested
-   * classes, non-public constructors or %feature("java:nofactory") classes.
+   * classes, classes in another package (nspace), non-public constructors or %feature("java:nofactory") classes.
    * ---------------------------------------------------------------------- */
 
-  void addFactory(Node *n, const String *cls, const String *tparams, const String *params, const String *args) {
+  void addFactory(Node *n, const String *cls, const String *tparams, const String *params, const String *throws, const String *args) {
     Node *c = parentNode(n);
     const String *methodmods = Getattr(n, "feature:java:methodmodifiers");
     if (!is_public(n) || (methodmods && !Equal(methodmods, public_string)) || Swig_directorclass(n) || !c
-	|| Getattr(c, "nested:outer") || GetFlag(c, "feature:java:nofactory"))
+	|| Getattr(c, "nested:outer") || Getattr(c, "sym:nspace") || GetFlag(c, "feature:java:nofactory"))
       return;
     Printf(module_factories, "  /** A new %s, as new %s(...) */\n", cls, cls);
-    Printf(module_factories, "  public static %s%s %s(%s)", tparams, cls, cls, params);
-    generateThrowsClause(n, module_factories);
+    Printf(module_factories, "  public static %s%s %s(%s%s", tparams, cls, cls, params, throws);
     Printf(module_factories, " {\n    return new %s(%s);\n  }\n\n", cls, args);
   }
 
@@ -1047,7 +1046,11 @@ public:
       Printf(args, "%s%s", i ? ", " : "", Getattr(p.item, "name"));
     }
     String *tp = NewString(tparams.c_str());
-    addFactory(Getattr(e, "node"), name, tp, params, args);
+    String *throws = Getattr(e, "throws") ? Copy(Getattr(e, "throws")) : NewString(")");
+    if (!Getattr(e, "throws"))
+      generateThrowsClause(Getattr(e, "node"), throws);
+    addFactory(Getattr(e, "node"), name, tp, params, throws, args);
+    Delete(throws);
     Delete(tp);
     Delete(args);
     Delete(params);
@@ -1177,13 +1180,34 @@ public:
     return guestPrecVec(a) < guestPrecVec(b);
   }
 
-  // Signature string with the function name replaced by @, to compare members
+  // Signature string up to the throws clause with the function name replaced by @, to compare members
   static std::string guestAnonymous(const String *code, const String *name) {
     String *c = Copy(code);
     Replace(c, name, "@", DOH_REPLACE_ID | DOH_REPLACE_FIRST);
     std::string r = Char(c);
     Delete(c);
-    return r;
+    return r.substr(0, r.find(')'));
+  }
+
+  // Throws clauses, after the closing parenthesis, of the first member and of the merged method (the exceptions of all members)
+  void guestThrowsClauses(const std::vector<Hash *> &group, String *first, String *merged) {
+    generateThrowsClause(Getattr(group[0], "node"), first);
+    List *all = NewList();
+    for (size_t i = 0; i < group.size(); ++i) {
+      for (Iterator t = First(Getattr(Getattr(group[i], "node"), "java:throwslist")); t.item; t = Next(t)) {
+	bool found = false;
+	for (Iterator a = First(all); a.item; a = Next(a))
+	  found = found || Equal(a.item, t.item);
+	if (!found)
+	  Append(all, t.item);
+      }
+    }
+    Hash *h = NewHash();
+    if (Len(all) > 0)
+      Setattr(h, "java:throwslist", all);
+    generateThrowsClause(h, merged);
+    Delete(h);
+    Delete(all);
   }
 
   Hash *guestMergeGroup(std::vector<Hash *> group) {
@@ -1193,11 +1217,13 @@ public:
     const char *kind = Char(Getattr(e0, "kind"));
     bool is_ctor = strcmp(kind, "c") == 0;
 
-    // Mergeable: same C and intermediary signatures, no Java pre/post code
+    // Mergeable: same C and intermediary signatures, different return types only as objects, no Java pre/post code
     bool ok = true;
     for (size_t i = 0; i < group.size() && ok; ++i) {
       Node *ni = Getattr(group[i], "node");
       if (!Getattr(ni, "java:guest:cdef") || GetFlag(ni, "java:guest:nomerge"))
+	ok = false;
+      else if (i > 0 && !is_ctor && Cmp(Getattr(group[i], "ret"), Getattr(e0, "ret")) != 0 && !guestReturnsObject(ni))
 	ok = false;
       else if (i > 0)
 	ok = guestAnonymous(Getattr(ni, "java:guest:cdef"), Getattr(ni, "wrap:name")) == guestAnonymous(Getattr(n0, "java:guest:cdef"), Getattr(n0, "wrap:name"))
@@ -1341,8 +1367,12 @@ public:
     DelWrapper(w);
 
     // Intermediary class declaration of the dispatcher
+    String *throws0 = NewString(")");
+    String *throws = NewString(")");
+    guestThrowsClauses(group, throws0, throws);
     String *imdecl = Copy(Getattr(n0, "java:guest:imdecl"));
     Replace(imdecl, imname0, disp, DOH_REPLACE_ID | DOH_REPLACE_FIRST);
+    Replace(imdecl, throws0, throws, DOH_REPLACE_FIRST);
     Append(imclass_class_code, imdecl);
 
     // Java method calling the dispatcher
@@ -1373,19 +1403,20 @@ public:
     const String *methodmods = Getattr(n0, "feature:java:methodmodifiers");
     methodmods = methodmods ? methodmods : (is_public(n0) ? public_string : protected_string);
     String *pre = NewString("");
-    String *post = 0;
+    String *post = Copy(Getattr(e0, "post"));
+    Replace(post, throws0, throws, DOH_REPLACE_FIRST);
     if (is_ctor) {
       Printf(pre, "  %s %s%s(", methodmods, tparams, Getattr(e0, "name"));
-      post = Copy(Getattr(e0, "post"));
       Replace(post, Getattr(e0, "imcall"), imcall, DOH_REPLACE_FIRST);
     } else {
       if (changed_ret)
 	Printf(pre, "  @SuppressWarnings(\"unchecked\")\n");
       Printf(pre, "  %s %s%s%s %s(", methodmods, GetFlag(e0, "static") ? "static " : "", tparams, mtypes[np].c_str(), Getattr(e0, "name"));
       if (changed_ret) {
-	post = NewStringf(") {\n    return (%s)%s;\n  }\n\n", mtypes[np].c_str(), imcall);
+	Delete(post);
+	post = Copy(throws);
+	Printf(post, " {\n    return (%s)%s;\n  }\n\n", mtypes[np].c_str(), imcall);
       } else {
-	post = Copy(Getattr(e0, "post"));
 	Replace(post, Getattr(e0, "imcall"), imcall, DOH_REPLACE_FIRST);
       }
       Setattr(m, "ret", NewString(mtypes[np].c_str()));
@@ -1393,7 +1424,10 @@ public:
     Setattr(m, "pre", pre);
     Setattr(m, "post", post);
     Setattr(m, "imcall", imcall);
+    Setattr(m, "throws", throws);
     SetFlag(m, "merged");
+    Delete(throws0);
+    Delete(throws);
     Delete(pre);
     Delete(post);
     Delete(tparams);
@@ -1617,7 +1651,8 @@ public:
       Swig_typemap_attach_parms("argout", l, 0);
       List *outtypes = NewList();
       for (p = l; p; p = nextSibling(p)) {
-	if (Getattr(p, "tmap:argout")) {
+	String *argout = Getattr(p, "tmap:argout");
+	if (argout && Strstr(argout, "$result")) {
 	  String *jt = Getattr(p, "tmap:jstype") ? Copy(Getattr(p, "tmap:jstype")) : NewString("Object");
 	  substituteClassname(Getattr(p, "type"), jt);
 	  Append(outtypes, jt);
@@ -3552,6 +3587,10 @@ public:
     return NewString("{\n    return $imclassname.swigCast($jnicall);\n  }");
   }
 
+  bool guestReturnsObject(Node *n) {
+    return Getattr(n, "java:guest:outtype") || guestObjectJtype(Swig_typemap_lookup("jtype", n, "", 0));
+  }
+
   // Guest mode: a guest value crosses the intermediary class as Object
   bool guestObjectJtype(const String *jtype) {
     return guest_flag && jtype && (Cmp(jtype, "Object") == 0 || Cmp(jtype, "java.lang.Object") == 0);
@@ -3623,7 +3662,6 @@ public:
       Printf(function_code, "  %s %s(", methodmods, proxy_class_name);
       int guest_pre = Len(function_code);
       List *guest_params = guest_flag ? NewList() : 0;
-      String *factory_params = NewString("");
       Printf(helper_code, "  static private %s SwigConstruct%s(", im_return_type, proxy_class_name);
 
       Printv(imcall, full_imclass_name, ".", mangled_overname, "(", NIL);
@@ -3702,7 +3740,6 @@ public:
 	  Printf(helper_args, ", ");
         }
 	Printf(function_code, "%s %s", param_type, arg);
-	Printf(factory_params, "%s%s %s", gencomma ? ", " : "", param_type, arg);
 	if (guest_params)
 	  guestRecordParam(guest_params, p, param_type, arg);
 	Printf(helper_code, "%s %s", param_type, arg);
@@ -3788,10 +3825,8 @@ public:
         Delete(guest_params);
       } else {
         Printv(proxy_class_code, function_code, "\n", NIL);
-        addFactory(n, proxy_class_name, "", factory_params, helper_args);
       }
 
-      Delete(factory_params);
       Delete(helper_args);
       Delete(im_return_type);
       Delete(pre_code);
