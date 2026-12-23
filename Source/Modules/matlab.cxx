@@ -1750,6 +1750,9 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
     p = l;
     int use_parse = 0;
     while (p) {
+      if (Getattr(p, "tmap:directorargout") != 0)
+	outputs++;
+
       if (checkAttribute(p, "tmap:in:numinputs", "0")) {
 	p = Getattr(p, "tmap:in:next");
 	continue;
@@ -1762,9 +1765,6 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
          p = Getattr(p, "tmap:ignore:next");
          }
        */
-
-      if (Getattr(p, "tmap:directorargout") != 0)
-	outputs++;
 
       String *pname = Getattr(p, "name");
       String *ptype = Getattr(p, "type");
@@ -1935,9 +1935,7 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
     Delete(tm);
 
     /*
-     * MATLAB method may return a simple object, or a tuple.
-     * for in/out aruments, we have to extract the appropriate PyObjects from the tuple,
-     * then marshal everything back to C/C++ (return value and output arguments).
+     * The outputs of the MATLAB method are the return value, if any, and the output arguments.
      *
      */
 
@@ -1948,9 +1946,6 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
 
     if (outputs > 1) {
       Wrapper_add_local(w, "output", "mxArray *output");
-      Printf(w->code, "if (!PyTuple_Check(%s)) {\n", Swig_cresult_name());
-      Printf(w->code, "  Swig::DirectorTypeMismatchException::raise(\"MATLAB method %s.%sfailed to return a tuple.\");\n", classname, symname);
-      Append(w->code, "}\n");
     }
 
     idx = 0;
@@ -1960,7 +1955,7 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
       tm = Swig_typemap_lookup("directorout", n, Swig_cresult_name(), w);
       if (tm != 0) {
 	if (outputs > 1) {
-	  Printf(w->code, "output = PyTuple_GetItem(%s, %d);\n", Swig_cresult_name(), idx++);
+	  Printf(w->code, "output = dispatch_out[%d];\n", idx++);
 	  Replaceall(tm, "$input", "output");
 	} else {
 	  Replaceall(tm, "$input", Swig_cresult_name());
@@ -1993,7 +1988,7 @@ int MATLAB::classDirectorMethod(Node *n, Node *parent, String *super) {
     for (p = l; p;) {
       if ((tm = Getattr(p, "tmap:directorargout")) != 0) {
 	if (outputs > 1) {
-	  Printf(w->code, "output = PyTuple_GetItem(%s, %d);\n", Swig_cresult_name(), idx++);
+	  Printf(w->code, "output = dispatch_out[%d];\n", idx++);
 	  Replaceall(tm, "$result", "output");
 	} else {
 	  Replaceall(tm, "$result", Swig_cresult_name());
