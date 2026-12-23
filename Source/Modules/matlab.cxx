@@ -984,7 +984,7 @@ int MATLAB::functionWrapper(Node *n) {
       Replaceall(tm, "$target", Getattr(p, "lname"));
 
       if (Getattr(p, "wrap:disown") || (Getattr(p, "tmap:in:disown"))) {
-	Replaceall(tm, "$disown", "SWIG_POINTER_DISOWN");
+	Replaceall(tm, "$disown", destructor ? "SWIG_MATLAB_POINTER_FREE" : "SWIG_POINTER_DISOWN");
       } else {
 	Replaceall(tm, "$disown", "0");
       }

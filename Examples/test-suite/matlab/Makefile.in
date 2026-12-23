@@ -15,6 +15,9 @@ top_builddir = @top_builddir@
 CPP_TEST_BROKEN += \
 	arrays_global
 
+CPP_TEST_CASES += \
+	matlab_disown
+
 include $(srcdir)/../common.mk
 
 # Custom tests - tests with additional commandline options

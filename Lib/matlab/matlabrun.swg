@@ -75,6 +75,9 @@ SWIGRUNTIME int SWIG_check_num_args(const char *func_name, int num_args, int max
 #define SWIG_NewPointerObj(ptr, type, flags)            SWIG_Matlab_NewPointerObj(ptr, type, flags)
 #define swig_owntype                                    int
 
+/* Conversion flag of the delete wrappers: also free the SwigPtr */
+#define SWIG_MATLAB_POINTER_FREE                        (0x100 | SWIG_POINTER_DISOWN)
+
 #define SWIG_ConvertPacked(obj, ptr, sz, ty)            SWIG_Matlab_ConvertPacked(obj, ptr, sz, ty)
 #define SWIG_NewPackedObj(ptr, sz, type)                SWIG_Matlab_NewPackedObj(ptr, sz, type)
 
@@ -368,10 +371,9 @@ SWIGRUNTIME int SWIG_Matlab_ConvertPtrAndOwn(mxArray* pm, void **ptr, swig_type_
   if (ptr) *ptr = p->ptr;
   if (own) *own = p->own;
 
-  /* Set ownership marker to false? */
-  if(flags & SWIG_POINTER_DISOWN){
-    SWIG_Matlab_DeletePointer(swig_ptr);
-  }
+  /* Give up the ownership, the object or the SwigPtr itself */
+  if (flags & SWIG_POINTER_DISOWN) p->own = 0;
+  if ((flags & SWIG_MATLAB_POINTER_FREE) == SWIG_MATLAB_POINTER_FREE) SWIG_Matlab_DeletePointer(swig_ptr);
 
   /* No type cast needed */
   if (same_type || !ptr) {
