@@ -2557,7 +2557,7 @@ void MATLAB::wrapConstructorDirector(int gw_ind, String *symname, String *fullna
     // Printf(f_wrap_m,"        self.swigPtr = %s(%d, varargin{:});\n", mex_name, gw_ind);
     if (have_matlabprepend(n))
       Printf(f_wrap_m, "%s\n", matlabprepend(n));
-    Printf(f_wrap_m, "        if strcmp(class(self),'director_basic.%s')\n", symname);
+    Printf(f_wrap_m, "        if strcmp(class(self),'%s.%s')\n", pkg_name, symname);
     Printf(f_wrap_m, "          tmp = %s(%d, 0, varargin{:});\n", mex_name, gw_ind);
     Printf(f_wrap_m, "        else\n");
     Printf(f_wrap_m, "          tmp = %s(%d, self, varargin{:});\n", mex_name, gw_ind);
