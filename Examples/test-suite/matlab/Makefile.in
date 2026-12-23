@@ -26,6 +26,7 @@ CPP_TEST_CASES += \
 	matlab_friend \
 	matlab_member_pointer \
 	matlab_string_null \
+	matlab_throw_string \
 	matlab_underscore
 
 include $(srcdir)/../common.mk

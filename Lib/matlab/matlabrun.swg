@@ -215,6 +215,18 @@ SWIG_Matlab_CallInterpEx(int nlhs, mxArray *plhs[], int nrhs,
 #endif
 }
 
+/* Report a C++ exception, obj is the converted exception or 0 */
+SWIGRUNTIME void
+SWIG_Matlab_Raise(mxArray *obj, const char *type) {
+  char *str = obj && mxIsChar(obj) ? mxArrayToString(obj) : 0;
+  if (str) {
+    SWIG_Error_Format(SWIG_RuntimeError, "C++ side threw an exception of type %s: %s", type, str);
+    mxFree(str);
+  } else {
+    SWIG_Error_Format(SWIG_RuntimeError, "C++ side threw an exception of type %s", type);
+  }
+}
+
 /* Convert a packed value: a char array such as _a8b3..._p_type */
 SWIGRUNTIME int
 SWIG_Matlab_ConvertPacked(mxArray* pm, void* ptr, size_t sz, swig_type_info* ty) {

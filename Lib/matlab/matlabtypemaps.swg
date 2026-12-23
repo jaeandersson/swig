@@ -19,8 +19,8 @@
 #define SWIG_SetConstant(name, obj)     SWIG_Matlab_SetConstant(module_ns,name,obj) 
 
 // raise
-#define SWIG_Matlab_Raise(OBJ, TYPE, DESC) SWIG_Matlab_ErrorId("SWIG:RuntimeError", "C++ side threw an exception of type " TYPE)
-#define SWIG_Raise(obj, type, desc)     SWIG_Matlab_Raise(obj, type, desc)
+/* The message holds the text of a string that is thrown. Objects have a descriptor and are not converted. */
+#define SWIG_Raise(obj, type, desc)     SWIG_Matlab_Raise((desc) ? 0 : (obj), type)
 
 /* directors are supported in Matlab */
 #ifndef SWIG_DIRECTOR_TYPEMAPS
