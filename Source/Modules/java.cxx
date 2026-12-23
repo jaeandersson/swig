@@ -1014,14 +1014,14 @@ public:
    *
    * A static method of the module class named like the class: $module.Foo(...) is new Foo(...), as
    * Python's and JavaScript's constructors. Not for director classes, which are subclassed, nested
-   * classes, non-public constructors or %feature("java:nofactory") classes.
+   * classes, classes in another package (nspace), non-public constructors or %feature("java:nofactory") classes.
    * ---------------------------------------------------------------------- */
 
   void addFactory(Node *n, const String *cls, const String *tparams, const String *params, const String *args) {
     Node *c = parentNode(n);
     const String *methodmods = Getattr(n, "feature:java:methodmodifiers");
     if (!is_public(n) || (methodmods && !Equal(methodmods, public_string)) || Swig_directorclass(n) || !c
-	|| Getattr(c, "nested:outer") || GetFlag(c, "feature:java:nofactory"))
+	|| Getattr(c, "nested:outer") || Getattr(c, "sym:nspace") || GetFlag(c, "feature:java:nofactory"))
       return;
     Printf(module_factories, "  /** A new %s, as new %s(...) */\n", cls, cls);
     Printf(module_factories, "  public static %s%s %s(%s)", tparams, cls, cls, params);
