@@ -2571,7 +2571,10 @@ void MATLAB::wrapConstructorDirector(int gw_ind, String *symname, String *fullna
 }
 
 int MATLAB::constructorHandler(Node *n) {
-  have_constructor = true;
+  // A renamed constructor becomes a static method
+  bool renamed = !Equal(Getattr(n, "sym:name"), class_name);
+  if (!renamed)
+    have_constructor = true;
   bool overloaded = !!Getattr(n, "sym:overloaded");
   bool last_overload = overloaded && !Getattr(n, "sym:nextSibling");
   int use_director = Swig_directorclass(n);
@@ -2587,7 +2590,16 @@ int MATLAB::constructorHandler(Node *n) {
 
     // Add to .m file
     checkValidSymName(n);
-    if (use_director) {
+    if (renamed) {
+      Printf(static_methods, "    function self = %s(varargin)\n", symname);
+      autodoc_to_m(static_methods, n);
+      if (have_matlabprepend(n))
+	Printf(static_methods, "%s\n", matlabprepend(n));
+      Printf(static_methods, "      self = %s(%d, %svarargin{:});\n", mex_name, gw_ind, use_director ? "0, " : "");
+      if (have_matlabappend(n))
+	Printf(static_methods, "%s\n", matlabappend(n));
+      Printf(static_methods, "    end\n");
+    } else if (use_director) {
       wrapConstructorDirector(gw_ind, symname, fullname, n);
     } else {
       wrapConstructor(gw_ind, symname, fullname, n);

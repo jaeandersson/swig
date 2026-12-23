@@ -17,6 +17,7 @@ CPP_TEST_BROKEN += \
 
 CPP_TEST_CASES += \
 	matlab_abstract \
+	matlab_constructor_rename \
 	matlab_director_direct \
 	matlab_director_identity \
 	matlab_director_noexcept \
