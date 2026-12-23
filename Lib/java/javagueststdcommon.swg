@@ -242,6 +242,10 @@ SWIGINTERNINLINE jobject SWIG_From_dec(std::string)(const std::string& s) {
 %apply const size_t& { const std::size_t& };
 
 %traits_ptypen(bool);
+%traits_ptypen(signed char);
+%traits_ptypen(unsigned char);
+%traits_ptypen(short);
+%traits_ptypen(unsigned short);
 %traits_ptypen(int);
 %traits_ptypen(unsigned int);
 %traits_ptypen(long);

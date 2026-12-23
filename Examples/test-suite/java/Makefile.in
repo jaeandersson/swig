@@ -60,6 +60,7 @@ CPP11_TEST_CASES = \
 	java_guest_cancel \
 	java_guest_int_range \
 	java_guest_object \
+	java_guest_small_int \
 	cpp11_shared_ptr_const \
 	cpp11_shared_ptr_crtp_upcast \
 	cpp11_shared_ptr_nullptr_in_containers \

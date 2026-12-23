@@ -724,6 +724,10 @@ SWIGINTERNINLINE jobject SWIG_From_dec(T)(T value) {
 }
 %enddef
 
+%java_guest_asval_integral(signed char)
+%java_guest_asval_integral(unsigned char)
+%java_guest_asval_integral(short)
+%java_guest_asval_integral(unsigned short)
 %java_guest_asval_integral(int)
 %java_guest_asval_integral(long)
 %java_guest_asval_integral(long long)
@@ -734,6 +738,10 @@ SWIGINTERNINLINE jobject SWIG_From_dec(T)(T value) {
 %java_guest_asval_floating(float)
 
 %java_guest_from(bool, jenv->CallStaticObjectMethod(j.Boolean, j.Boolean_valueOf, (jboolean)value))
+%java_guest_from(signed char, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
+%java_guest_from(unsigned char, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
+%java_guest_from(short, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
+%java_guest_from(unsigned short, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
 %java_guest_from(int, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
 %java_guest_from(long, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
 %java_guest_from(long long, jenv->CallStaticObjectMethod(j.Long, j.Long_valueOf, (jlong)value))
