@@ -3624,7 +3624,6 @@ public:
       Printf(function_code, "  %s %s(", methodmods, proxy_class_name);
       int guest_pre = Len(function_code);
       List *guest_params = guest_flag ? NewList() : 0;
-      String *factory_params = NewString("");
       Printf(helper_code, "  static private %s SwigConstruct%s(", im_return_type, proxy_class_name);
 
       Printv(imcall, full_imclass_name, ".", mangled_overname, "(", NIL);
@@ -3703,7 +3702,6 @@ public:
 	  Printf(helper_args, ", ");
         }
 	Printf(function_code, "%s %s", param_type, arg);
-	Printf(factory_params, "%s%s %s", gencomma ? ", " : "", param_type, arg);
 	if (guest_params)
 	  guestRecordParam(guest_params, p, param_type, arg);
 	Printf(helper_code, "%s %s", param_type, arg);
@@ -3789,10 +3787,8 @@ public:
         Delete(guest_params);
       } else {
         Printv(proxy_class_code, function_code, "\n", NIL);
-        addFactory(n, proxy_class_name, "", factory_params, helper_args);
       }
 
-      Delete(factory_params);
       Delete(helper_args);
       Delete(im_return_type);
       Delete(pre_code);

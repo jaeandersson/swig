@@ -42,6 +42,7 @@ CPP_TEST_CASES = \
 	java_jnitypes \
 	java_lib_arrays_dimensionless \
 	java_lib_various \
+	java_no_factory \
 	java_nspacewithoutpackage \
 	java_pgcpp \
 	java_pragmas \
